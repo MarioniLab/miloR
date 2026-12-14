@@ -361,10 +361,7 @@ test_that("Genotype effects are calibrated when genotypes are permuted within gr
 })
 
 ##### ------- testNhoods with a kinship matrix ------- #####
-test_that("testNhoods with a kinship matrix uses a fixed intercept, whatever the value of intercept.type", {
-    set.seed(8008)
-    n <- 60
-    n.nh <- 5
+simKinshipMilo <- function(n=60, n.nh=5){
     grm <- simGRM(n)
     K <- setMinEigen(grm$K, -0.006)
     L <- miloR:::kinshipRoot(setMinEigen(K, 0))$L
@@ -382,6 +379,17 @@ test_that("testNhoods with a kinship matrix uses a fixed intercept, whatever the
     nhoodCounts(mylo) <- as(counts, "CsparseMatrix")
     meta <- data.frame(Group=grm$group, SNP=rbinom(n, 2, 0.3), Batch=paste0("b", rep_len(1:5, n)),
                        row.names=rownames(K))
+    list(mylo=mylo, K=K, cells=cells, meta=meta)
+}
+
+test_that("testNhoods with a kinship matrix uses a fixed intercept, whatever the value of intercept.type", {
+    set.seed(8008)
+    n.nh <- 5
+    sim <- simKinshipMilo(n.nh=n.nh)
+    mylo <- sim$mylo
+    K <- sim$K
+    cells <- sim$cells
+    meta <- sim$meta
 
     for(design in c(~Group + SNP, ~Group + SNP + (1|Batch))){
         run <- function(...){
@@ -402,5 +410,34 @@ test_that("testNhoods with a kinship matrix uses a fixed intercept, whatever the
         expect_false(any(grepl("intercept.type='fixed'", default$msgs, fixed=TRUE)))
         # the kinship matrix is adjusted once, not for every nhood
         expect_equal(sum(grepl("small negative eigenvalue", default$msgs)), 1)
+    }
+})
+
+test_that("testNhoods matches the kinship matrix to the samples by name", {
+    set.seed(8009)
+    sim <- simKinshipMilo()
+    K <- sim$K
+    n <- nrow(K)
+    run <- function(kinship, design=~Group + SNP, meta=sim$meta, mylo=sim$mylo, cells=sim$cells){
+        suppressMessages(testNhoods(mylo, design=design, design.df=meta, kinship=kinship, fdr.weighting="none",
+                                    glmm.solver="Fisher", cell.sizes=cells))
+    }
+    ord <- rev(seq_len(n))
+
+    for(design in c(~Group + SNP, ~Group + SNP + (1|Batch))){
+        ref <- run(K, design)
+        expect_error(run(K[ord, ord], design), "same samples in a different order")
+        K.other <- K
+        rownames(K.other)[1:2] <- colnames(K.other)[1:2] <- c("a", "b")
+        expect_error(run(K.other, design), "2 of 60 samples are not in kinship")
+        expect_error(run(K[-1, -1], design), "one row and column per row of design.df")
+        expect_error(run(K[ord, ], design), "Row names and column names of kinship are different")
+        expect_warning(no.names <- run(unname(K), design), "kinship has no row or column names")
+        expect_equal(no.names, ref)
+
+        # design.df and kinship in the same order, but not the order of the counts: the kinship
+        # matrix has to be reordered with the design
+        expect_warning(reordered <- run(K[ord, ord], design, meta=sim$meta[ord, ]), "Reordering")
+        expect_equal(reordered, ref, tolerance=1e-4)
     }
 })

@@ -141,3 +141,35 @@
     return(nh_intersect_mat)
 }
 
+
+# check that a kinship matrix has the same samples, in the same order, as the rows of design.df
+# returns the kinship matrix with these sample names
+.matchKinship <- function(kinship, samples){
+    if(nrow(kinship) != ncol(kinship) | nrow(kinship) != length(samples)){
+        stop("kinship must have one row and column per row of design.df: kinship is ", nrow(kinship), "x", ncol(kinship),
+             ", design.df has ", length(samples), " rows")
+    }
+
+    k.names <- rownames(kinship)
+    if(is.null(k.names)){
+        k.names <- colnames(kinship)
+    } else if(!is.null(colnames(kinship)) & !identical(k.names, colnames(kinship))){
+        stop("Row names and column names of kinship are different")
+    }
+
+    if(is.null(k.names)){
+        warning("kinship has no row or column names - assuming it is in the same order as design.df")
+    } else if(!identical(k.names, samples)){
+        n.missing <- sum(!samples %in% k.names)
+        if(n.missing > 0){
+            stop("Names of kinship do not match the rownames of design.df: ", n.missing, " of ", length(samples),
+                 " samples are not in kinship")
+        } else{
+            stop("kinship and design.df have the same samples in a different order - ",
+                 "use kinship[rownames(design.df), rownames(design.df)]")
+        }
+    }
+
+    dimnames(kinship) <- list(samples, samples)
+    return(kinship)
+}

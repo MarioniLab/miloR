@@ -14,8 +14,9 @@
 #' @param kinship (optional) An n X n \code{matrix} containing pair-wise relationships between
 #' observations, such as expected relationships or computed from SNPs/SNVs/other genetic variants.
 #' Row names and column names should correspond to the column names of \code{nhoods(x)} and rownames
-#' of \code{design.df}. Small negative eigenvalues, which are common in GRMs, are set to 0 with a message - see
-#' \code{\link{fitGLMM}}.
+#' of \code{design.df}, in the same order as \code{design.df}; it is an error if they do not. If \code{kinship} has no
+#' names it is assumed to be in the same order, with a warning. Small negative eigenvalues, which are common in GRMs,
+#' are set to 0 with a message - see \code{\link{fitGLMM}}.
 #' @param min.mean A scalar used to threshold neighbourhoods on the minimum
 #' average cell counts across samples.
 #' @param model.contrasts A string vector that defines the contrasts used to perform
@@ -203,11 +204,12 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
 
             is.lmm <- TRUE
             if(!is.null(kinship)){
+                kinship <- .matchKinship(kinship, rownames(design.df))
                 # adjust once here, if needed, rather than for every nhood
                 kinship <- kinshipRoot(kinship)$K
             }
 
-            if(find_re | is.null(kinship)){
+            if(find_re){
                 # make model matrices for fixed and random effects
                 if(intercept.type == "random"){
                     rand.int <- TRUE
@@ -217,15 +219,7 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
 
                 z.model <- .parse_formula(design, design.df, vtype="re", add.int=rand.int)
                 rownames(z.model) <- rownames(design.df)
-            } else if(find_re & !is.null(kinship)){
-                if(!all(rownames(kinship) == rownames(design.df))){
-                    stop("Genotype rownames do not match design.df rownames")
-                }
-
-                # genetic model MUST have fixed intercept
-                z.model <- .parse_formula(design, design.df, vtype="re", add.int=FALSE)
-                rownames(z.model) <- rownames(design.df)
-            } else if(!find_re & !is.null(kinship)){
+            } else{
                 z.model <- diag(nrow(kinship))
                 colnames(z.model) <- paste0("Genetic", seq_len(nrow(kinship)))
                 rownames(z.model) <- rownames(design.df)
@@ -427,6 +421,10 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
         x.model <- x.model[colnames(nhoodCounts(x)[keep.nh, keep.samps]), ]
         if(is.lmm){
             z.model <- z.model[colnames(nhoodCounts(x)[keep.nh, keep.samps]), , drop = FALSE]
+            if(!is.null(kinship)){
+                # kinship is in the order of design.df until here
+                kinship <- kinship[rownames(x.model), rownames(x.model), drop = FALSE]
+            }
         }
     }
 
