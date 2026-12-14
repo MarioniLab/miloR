@@ -359,3 +359,48 @@ test_that("Genotype effects are calibrated when genotypes are permuted within gr
     expect_gte(n.sig, 2)
     expect_lte(n.sig, 20)
 })
+
+##### ------- testNhoods with a kinship matrix ------- #####
+test_that("testNhoods with a kinship matrix uses a fixed intercept, whatever the value of intercept.type", {
+    set.seed(8008)
+    n <- 60
+    n.nh <- 5
+    grm <- simGRM(n)
+    K <- setMinEigen(grm$K, -0.006)
+    L <- miloR:::kinshipRoot(setMinEigen(K, 0))$L
+    cells <- round(runif(n, 2000, 6000))
+    counts <- t(vapply(seq_len(n.nh), function(h){
+        rnbinom(n, mu=0.02 * cells * exp(drop(L %*% rnorm(n, 0, 0.6))), size=8)
+    }, numeric(n)))
+    dimnames(counts) <- list(seq_len(n.nh), rownames(K))
+
+    sce <- SingleCellExperiment::SingleCellExperiment(
+        assays=list(counts=matrix(0, 2, 2, dimnames=list(c("g1", "g2"), c("c1", "c2")))))
+    mylo <- Milo(sce)
+    SingleCellExperiment::reducedDim(mylo, "PCA") <- matrix(0, 2, 2)
+    miloR::graph(mylo) <- igraph::make_ring(2)
+    nhoodCounts(mylo) <- as(counts, "CsparseMatrix")
+    meta <- data.frame(Group=grm$group, SNP=rbinom(n, 2, 0.3), Batch=paste0("b", rep_len(1:5, n)),
+                       row.names=rownames(K))
+
+    for(design in c(~Group + SNP, ~Group + SNP + (1|Batch))){
+        run <- function(...){
+            msgs <- capture_messages(res <- suppressWarnings(
+                testNhoods(mylo, design=design, design.df=meta, kinship=K, fdr.weighting="none",
+                           glmm.solver="Fisher", cell.sizes=cells, ...)))
+            list(res=res, msgs=msgs)
+        }
+        default <- run()
+        fixed <- run(intercept.type="fixed")
+        random <- run(intercept.type="random")
+
+        expect_equal(nrow(default$res), n.nh)
+        expect_true(all(default$res$Converged))
+        expect_equal(default$res, fixed$res)
+        expect_equal(random$res, fixed$res)
+        expect_true(any(grepl("intercept.type='fixed'", random$msgs, fixed=TRUE)))
+        expect_false(any(grepl("intercept.type='fixed'", default$msgs, fixed=TRUE)))
+        # the kinship matrix is adjusted once, not for every nhood
+        expect_equal(sum(grepl("small negative eigenvalue", default$msgs)), 1)
+    }
+})

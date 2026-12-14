@@ -178,6 +178,14 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
         stop("intercept.type: ", intercept.type, " not recognised, must be either 'fixed' or 'random'")
     }
 
+    # the default is both values - use the first
+    intercept.type <- intercept.type[1]
+    if(!is.null(kinship) & intercept.type == "random"){
+        # genetic models must have a fixed intercept
+        message("Setting intercept.type='fixed' as a kinship matrix is used")
+        intercept.type <- "fixed"
+    }
+
     if(is(design, "formula")){
         # parse to find random and fixed effects - need to double check the formula is valid
         parse <- unlist(strsplit(gsub(design, pattern="~", replacement=""), split= "+", fixed=TRUE))
@@ -201,10 +209,6 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
 
             if(find_re | is.null(kinship)){
                 # make model matrices for fixed and random effects
-                if(length(intercept.type) > 1){
-                    intercept.type <- intercept.type[1]
-                }
-
                 if(intercept.type == "random"){
                     rand.int <- TRUE
                 } else{
