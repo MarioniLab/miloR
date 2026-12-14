@@ -120,6 +120,8 @@ As well as $d$ and $k$, for sampling we need to define a few additional paramete
 - `refined`: indicates whether you want to use the sampling refinement algorithm, or just pick cells at random. The default and recommended way to go is to use refinement. The only situation in which you might consider using `random` instead, is if you have batch corrected your data with a graph based correction algorithm, such as [BBKNN](https://github.com/Teichlab/bbknn), but the results of DA testing will be suboptimal.
 
 ```{r}
+# the index cells are sampled at random, so set a seed to get the same nhoods and nhood groups each time
+set.seed(42)
 embryo_milo <- makeNhoods(embryo_milo, prop = 0.1, k = 30, d=30, refined = TRUE, reduced_dims = "pca.corrected")
 ```
 
@@ -419,10 +421,15 @@ We can visualize the expression in neighbourhoods using `plotNhoodExpressionGrou
 
 ```{r, fig.width=12, fig.height=7, dev="jpeg"}
 set.seed(42)
-plotNhoodExpressionGroups(embryo_milo, da_results, features=intersect(rownames(embryo_milo), markers[1:10]),
-                          subset.nhoods = da_results$NhoodGroup %in% c('6','5'), 
-                          scale=TRUE,
-                          grid.space = "fixed")
+plot.markers <- intersect(rownames(embryo_milo), head(markers, 10))
+
+# there is nothing to plot if no genes pass the thresholds
+if(length(plot.markers)){
+    plotNhoodExpressionGroups(embryo_milo, da_results, features=plot.markers,
+                              subset.nhoods = da_results$NhoodGroup %in% c('6','5'), 
+                              scale=TRUE,
+                              grid.space = "fixed")
+}
 ```
 
 ## DGE testing *within* a group
