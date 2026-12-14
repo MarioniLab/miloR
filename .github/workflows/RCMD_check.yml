@@ -62,6 +62,8 @@ jobs:
         shell: Rscript {0}
 
       - name: Test coverage
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         run: |
           install.packages("covr")
           covr::codecov()
