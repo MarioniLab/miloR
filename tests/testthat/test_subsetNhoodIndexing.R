@@ -86,3 +86,23 @@ test_that("Spatial FDR weights are computed from the nhoods that were tested", {
     wrong <- graphSpatialFDR(x.nhoods=nhoods(milo), graph=graph(milo), weighting="graph-overlap", pvalues=res$PValue)
     expect_false(isTRUE(all.equal(res$SpatialFDR, wrong)))
 })
+
+test_that("Annotation and plotting of a subset use the nhoods that were tested", {
+    milo <- suppressMessages(buildNhoodGraph(milo))
+    colData(milo)$CellType <- factor(rep(letters[1:5], length.out=ncol(milo)))
+    full <- annotateNhoods(milo, runGLM(fdr.weighting="graph-overlap"), "CellType")
+
+    for(res in list(runGLM(fdr.weighting="graph-overlap", subset.nhoods=keep),
+                    runGLMM(fdr.weighting="graph-overlap", subset.nhoods=keep))){
+        anno <- annotateNhoods(milo, res, "CellType", subset.nhoods=keep)
+        expect_equal(anno$CellType, full$CellType[keep])
+        expect_equal(anno$CellType_fraction, full$CellType_fraction[keep])
+
+        # each node has the logFC of the nhood with that index cell
+        p <- suppressWarnings(suppressMessages(
+            plotNhoodGraphDA(milo, res, alpha=1, layout="PCA", subset.nhoods=keep)))
+        index <- unlist(nhoodIndex(milo))[res$Nhood]
+        expect_setequal(as.integer(p$data$name), index)
+        expect_equal(p$data$colour_by, res$logFC[match(as.integer(p$data$name), index)])
+    }
+})

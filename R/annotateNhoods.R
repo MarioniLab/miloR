@@ -65,10 +65,12 @@ annotateNhoods <- function(x, da.res, coldata_col, subset.nhoods=NULL){
 
   ## Count occurrence of labels in each nhood
   n.levels <- length(levels(anno_vec))
-  nhood_counts <- vapply(seq_len(ncol(nhoods(x)[, keep.nh, drop=FALSE])), FUN=function(n) table(anno_vec[which(nhoods(x)[ ,n]==1)]),
+  # only use the nhoods in da.res
+  nhs <- nhoods(x)[, keep.nh, drop=FALSE]
+  nhood_counts <- vapply(seq_len(ncol(nhs)), FUN=function(n) table(anno_vec[which(nhs[ ,n]==1)]),
                          FUN.VALUE=numeric(n.levels))
   nhood_counts <- t(nhood_counts)
-  rownames(nhood_counts) <- seq_len(ncol(nhoods(x)[, keep.nh, drop=FALSE]))
+  rownames(nhood_counts) <- seq_len(ncol(nhs))
 
   ## Fetch the most frequent label
   max_val <- apply(nhood_counts, 1, function(X) colnames(nhood_counts)[which.max(X)])

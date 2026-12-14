@@ -262,31 +262,17 @@ plotNhoodGraphDA <- function(x, milo_res, alpha=0.05, res_column = "logFC", ... 
   signif_res[signif_res$SpatialFDR > alpha,res_column] <- 0
   colData(x)[res_column] <- NA
 
-  # this needs to handle nhood subsetting.
-  if(any(names(list(...)) %in% c("subset.nhoods"))){
-      subset.nhoods <- list(...)$subset.nhoods
-      sub.indices <- nhoodIndex(x)[subset.nhoods]
-      colData(x)[unlist(sub.indices[signif_res$Nhood]), res_column] <- signif_res[,res_column]
-  } else{
-      colData(x)[unlist(nhoodIndex(x)[signif_res$Nhood]),res_column] <- signif_res[,res_column]
-  }
+  # Nhood holds the original nhood identifiers, including if nhoods were removed before testing
+  res.indices <- unlist(nhoodIndex(x)[signif_res$Nhood])
+  colData(x)[res.indices, res_column] <- signif_res[,res_column]
 
   # check for res_column in graph vertex attributes
   g_atts <- names(vertex_attr(nhoodGraph(x)))
   if(isFALSE(res_column %in% g_atts)){
       message("Adding nhood effect sizes to neighbourhood graph attributes")
-
-      if(any(names(list(...)) %in% c("subset.nhoods"))){
-          nh.v <- V(nhoodGraph(x))
-          drop.v <- setdiff(nh.v, sub.indices)
-          nhgraph <- nhoodGraph(x)
-          nhgraph <- subgraph(nhgraph, sub.indices)
-          nhgraph <- set_vertex_attr(nhgraph,
-                                     name = res_column, value = signif_res[, res_column])
-          nhoodGraph(x) <- nhgraph
-      } else{
-          nhoodGraph(x) <- set_vertex_attr(nhoodGraph(x), name = res_column, value = signif_res[, res_column])
-      }
+      # match on the index cell, so that untested nhoods are NA. plotNhoodGraph does the subsetting
+      v.index <- match(as.numeric(V(nhoodGraph(x))$name), res.indices)
+      nhoodGraph(x) <- set_vertex_attr(nhoodGraph(x), name = res_column, value = signif_res[v.index, res_column])
   }
 
   ## Plot logFC

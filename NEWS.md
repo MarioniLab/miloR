@@ -1,6 +1,7 @@
 # 2.9.X (2026-12-14)
 + Bug fix: `testNhoods()` GLMM results keep the original nhood identifiers in `Nhood` when nhoods are removed by `subset.nhoods` or `min.mean`. They were numbered from 1, so results were attached to the wrong nhoods. The GLM path was not affected
 + Bug fix: the spatial FDR weights in `testNhoods()` are computed from the nhoods that were tested, for both GLM and GLMM. Adjusted p-values change if nhoods were removed
++ Bug fix: `annotateNhoods()` with `subset.nhoods` annotated the results from the wrong nhoods, and `plotNhoodGraphDA()` with `subset.nhoods` failed or coloured the wrong nhoods. Both now use the nhoods that were tested
 + Bug fix: remove a data race in the GLMM solver. Results were not reproducible in builds with OpenMP
 
 # 2.3.X (2024-11-20)
