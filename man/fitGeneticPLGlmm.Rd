@@ -23,7 +23,10 @@ fitGeneticPLGlmm(
   REML,
   maxit,
   solver,
-  vardist
+  vardist,
+  est_disp,
+  disp_min,
+  disp_max
 )
 }
 \arguments{
@@ -72,6 +75,13 @@ levels}
 \item{solver}{string which solver to use - either HE (Haseman-Elston regression) or Fisher scoring}
 
 \item{vardist}{string which variance form to use NB = negative binomial, P=Poisson [not yet implemented]/}
+
+\item{est_disp}{bool - estimate the NB size with the variance components (REML, or ML if REML is false),
+starting from curr_disp; if false the NB size is held at curr_disp}
+
+\item{disp_min}{double lower bound for the NB size when est_disp is true}
+
+\item{disp_max}{double upper bound for the NB size when est_disp is true}
 }
 \value{
 A \code{list} containing the following elements (note: return types are dictated by Rcpp, so the R

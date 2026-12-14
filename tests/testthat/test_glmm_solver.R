@@ -97,12 +97,64 @@ test_that("Fixed effects, variance and NB size agree with glmmTMB (nbinom2, offs
     }
 })
 
+test_that("The default REML estimate of the NB size agrees with glmmTMB and does not depend on its starting value", {
+    set.seed(2003)
+    d <- simBatchNB()
+    fits <- lapply(c(0.5, 10, 1000), function(start){
+        suppressWarnings(fitGLMM(X=d$X, Z=d$Z, y=d$y, offsets=d$offsets, random.levels=d$random.levels,
+                                 REML=TRUE, glmm.control=ctrl, dispersion=start, solver="Fisher"))
+    })
+    expect_true(all(vapply(fits, function(f) f$converged, logical(1))))
+    for(f in fits[-1]){
+        expect_equal(f$Dispersion, fits[[1]]$Dispersion, tolerance=1e-3)
+        expect_equal(unname(f$FE), unname(fits[[1]]$FE), tolerance=1e-4)
+        expect_equal(unname(f$Sigma), unname(fits[[1]]$Sigma), tolerance=1e-3)
+    }
+
+    skip_if_not_installed("glmmTMB")
+    df <- data.frame(y=d$y, x=d$X[, "x"], batch=d$batch, off=d$offsets)
+    tmb <- glmmTMB::glmmTMB(y ~ x + (1 | batch) + offset(off), family=glmmTMB::nbinom2, data=df, REML=TRUE)
+    expect_lt(max(abs(unname(fits[[1]]$FE) - unname(glmmTMB::fixef(tmb)$cond))), 2e-2)
+    expect_lt(abs(unname(fits[[1]]$Sigma[1]) - unname(glmmTMB::VarCorr(tmb)$cond$batch[1])), 2e-2)
+    # pseudo-likelihood and Laplace estimates differ slightly
+    expect_lt(abs(fits[[1]]$Dispersion/sigma(tmb) - 1), 0.1)
+})
+
+test_that("The REML NB size falls back to Laplace when a random effect has independent observations", {
+    set.seed(2004)
+    d <- simBatchNB(n=40)
+    Z <- diag(40)
+    colnames(Z) <- paste0("Genetic", seq_len(40))
+    args <- list(X=d$X, Z=Z, y=d$y, offsets=d$offsets, Kin=diag(40), geno.only=TRUE,
+                 random.levels=list(Genetic=colnames(Z)), REML=TRUE, glmm.control=ctrl,
+                 dispersion=10, solver="Fisher")
+    w <- capture_warnings(fit <- do.call(fitGLMM, args))
+    expect_true(any(grepl("independent observations", w)))
+    fit.lap <- suppressWarnings(do.call(fitGLMM, c(args, list(dispersion.method="laplace"))))
+    # the starting values of the Laplace search are random
+    expect_equal(fit$Dispersion, fit.lap$Dispersion, tolerance=1e-2)
+})
+
+test_that("A random effect that is collinear with the fixed effects is an error, not a fit", {
+    set.seed(2005)
+    d <- simBatchNB()
+    grp <- d$X[, "x"] + 1
+    for(sv in c("Fisher", "HE", "HE-NNLS")){
+        fit <- suppressWarnings(fitGLMM(X=d$X, Z=cbind(grp=grp), y=d$y, offsets=d$offsets,
+                                        random.levels=list(grp=paste0("grp", 1:2)), REML=TRUE,
+                                        glmm.control=ctrl, dispersion=10, solver=sv))
+        expect_false(fit$converged, info=sv)
+        expect_match(conditionMessage(fit$ERROR), "collinear with the fixed effects", info=sv)
+    }
+})
+
 ##### ------- (c) genetic variance component ------- #####
 test_that("The genetic variance component is recovered on sibship data", {
     set.seed(3003)
     nrep <- 12
     truth <- 0.5
-    est <- matrix(NA_real_, nrep, 4, dimnames=list(NULL, c("Fisher", "HE", "HE-NNLS", "Fisher-laplace")))
+    est <- matrix(NA_real_, nrep, 7, dimnames=list(NULL, c("Fisher", "HE", "HE-NNLS", "Fisher-laplace",
+                                                              "Fisher-reml", "HE-reml", "HE-NNLS-reml")))
     disp.fixed <- numeric(nrep)
     for(r in seq_len(nrep)){
         s <- simSibNB(sigma2.g=truth)
@@ -112,6 +164,11 @@ test_that("The genetic variance component is recovered on sibship data", {
                                             glmm.control=ctrl, dispersion=10, solver=sv,
                                             dispersion.method="fixed"))
             est[r, sv] <- unname(fit$Sigma[1])
+            fit.reml <- suppressWarnings(fitGLMM(X=s$X, Z=s$Z, y=s$y, offsets=rep(0, length(s$y)), Kin=s$K,
+                                                 geno.only=TRUE, random.levels=s$random.levels, REML=TRUE,
+                                                 glmm.control=ctrl, dispersion=2, solver=sv))
+            expect_true(fit.reml$converged, info=sv)
+            est[r, paste0(sv, "-reml")] <- unname(fit.reml$Sigma[1])
             if(sv == "Fisher") disp.fixed[r] <- fit$Dispersion
         }
         fit <- suppressWarnings(fitGLMM(X=s$X, Z=s$Z, y=s$y, offsets=rep(0, length(s$y)), Kin=s$K,

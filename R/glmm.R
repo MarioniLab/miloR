@@ -12,16 +12,18 @@
 #' @param glmm.control A list containing parameter values specifying the theta tolerance of the model, the maximum number of iterations to be run,
 #' initial parameter values for the fixed (init.beta) and random effects (init.u), and glmm solver (see details).
 #' @param dispersion A scalar value for the dispersion of the negative binomial, given as the NB size parameter
-#' (\code{Var = mu + mu^2/dispersion}), i.e. 1/edgeR dispersion. Used as is when \code{dispersion.method="fixed"};
-#' ignored when \code{dispersion.method="laplace"}.
-#' @param dispersion.method A character scalar, either \emph{laplace} (default) or \emph{fixed}. With \emph{laplace} the
-#' NB size is estimated by maximising the Laplace approximation to the marginal likelihood with the random effects in
-#' the model (the profile over the NB size, with all other parameters re-estimated at each value). With \emph{fixed}
-#' it is kept at \code{dispersion}. A dispersion estimated without the random effects in the model (e.g. from edgeR) absorbs
-#' random effect variance and shrinks the variance component estimates. \emph{laplace} fits the model once per
-#' evaluation of the one-dimensional search, so it takes roughly 10 times longer than \emph{fixed}.
-#' @param dispersion.interval A numeric vector of length 2 giving the search interval for the NB size when
+#' (\code{Var = mu + mu^2/dispersion}), i.e. 1/edgeR dispersion. The starting value when
+#' \code{dispersion.method="reml"}, the value used when \code{dispersion.method="fixed"}, and ignored when
 #' \code{dispersion.method="laplace"}.
+#' @param dispersion.method A character scalar, how the NB size is estimated: \emph{reml} (default), \emph{laplace} or
+#' \emph{fixed}. With \emph{reml}, 1/size is estimated as an additional variance component, in the same iterations as
+#' the random effect variances (by ML if \code{REML=FALSE}). With \emph{laplace} the size maximises the Laplace
+#' approximation to the marginal likelihood, which refits the model for each value tried and is several times slower.
+#' With \emph{fixed} it is kept at \code{dispersion}; a value estimated without the random effects in the model (e.g.
+#' from edgeR) absorbs random effect variance. If a random effect has one independent level per observation, as with
+#' \code{intercept.type="random"}, \emph{reml} cannot separate it from the overdispersion and \emph{laplace} is used.
+#' @param dispersion.interval A numeric vector of length 2 giving the lower and upper bounds for the NB size when it is
+#' estimated. An estimate at the upper bound means no overdispersion beyond the Poisson was detected.
 #' @param geno.only A logical value that flags the model to use either just the \code{matrix} `Kin` or the supplied random effects.
 #' @param solver a character value that determines which optimisation algorithm is used for the variance components. Must be either
 #' HE (Haseman-Elston regression) or Fisher (Fisher scoring).
@@ -97,7 +99,7 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
                                       init.u=NULL, solver=NULL),
                     dispersion = 1, geno.only=FALSE,
                     intercept.type="fixed",
-                    solver=NULL, dispersion.method=c("laplace", "fixed"),
+                    solver=NULL, dispersion.method=c("reml", "laplace", "fixed"),
                     dispersion.interval=c(1e-2, 1e4)){
 
     dispersion.method <- match.arg(dispersion.method)
@@ -398,8 +400,9 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
                     "ERROR"=err))
     }
 
-    # fit the model at a fixed NB size (disp); start = list(beta, u, sigma) warm-starts the fit
-    runPLGlmm <- function(disp, start=NULL){
+    # fit the model with NB size disp, held fixed or (est.disp=TRUE) used as the starting value;
+    # start = list(beta, u, sigma) replaces the default starting values
+    runPLGlmm <- function(disp, start=NULL, est.disp=FALSE){
         s.beta <- curr_beta
         s.u <- curr_u
         s.sigma <- curr_sigma
@@ -422,20 +425,45 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
             tryCatch(fitPLGlmm(Z=full.Z, X=X, muvec=s.mu, offsets=offsets, curr_beta=s.beta,
                                curr_theta=s.theta, curr_u=s.u, curr_sigma=s.sigma,
                                curr_G=s.G, y=y, u_indices=u_indices, theta_conv=theta.conv, rlevels=random.levels,
-                               curr_disp=disp, REML=REML, maxit=max.hit, solver=glmm.control$solver, vardist="NB"),
+                               curr_disp=disp, REML=REML, maxit=max.hit, solver=glmm.control$solver, vardist="NB",
+                               est_disp=est.disp, disp_min=dispersion.interval[1], disp_max=dispersion.interval[2]),
                      error=fail.list)
         } else{
             tryCatch(fitGeneticPLGlmm(Z=full.Z, X=X, K=as.matrix(Kin), offsets=offsets,
                                       muvec=s.mu, curr_beta=s.beta,
                                       curr_theta=s.theta, curr_u=s.u, curr_sigma=s.sigma,
                                       curr_G=s.G, y=y, u_indices=u_indices, theta_conv=theta.conv, rlevels=random.levels,
-                                      curr_disp=disp, REML=REML, maxit=max.hit, solver=glmm.control$solver, vardist="NB"),
+                                      curr_disp=disp, REML=REML, maxit=max.hit, solver=glmm.control$solver, vardist="NB",
+                                      est_disp=est.disp, disp_min=dispersion.interval[1], disp_max=dispersion.interval[2]),
                      error=fail.list)
+        }
+    }
+
+    if(dispersion.method == "reml"){
+        # a random effect with one independent level per observation has the same covariance as the
+        # NB overdispersion, so the two cannot be separated on the pseudo-likelihood scale
+        confounded <- vapply(u_indices, FUN=function(ix){
+            ZZt <- tcrossprod(as.matrix(full.Z[, ix, drop=FALSE]))
+            max(abs(ZZt[lower.tri(ZZt)])) < 1e-8
+        }, logical(1))
+
+        if(any(confounded)){
+            warning("Random effect with independent observations: ", paste(names(random.levels)[confounded], collapse=", "),
+                    " - using dispersion.method='laplace'")
+            dispersion.method <- "laplace"
         }
     }
 
     if(dispersion.method == "fixed"){
         final.list <- runPLGlmm(dispersion)
+    } else if(dispersion.method == "reml"){
+        # start from u = 0 and an even split of the residual variance, unless initial values are given
+        n.sigma <- length(u_indices)
+        init.sigma <- rep(var(as.vector(log.y.off - (X %*% curr_beta)))/(n.sigma + 1), n.sigma)
+        init.u <- rep(0, ncol(full.Z))
+        if(!is.null(glmm.control[["init.sigma"]])) init.sigma <- curr_sigma
+        if(!is.null(glmm.control[["init.u"]])) init.u <- curr_u
+        final.list <- runPLGlmm(dispersion, start=list(beta=curr_beta, u=init.u, sigma=init.sigma), est.disp=TRUE)
     } else{
         # profile the NB size on the Laplace approximation to the marginal likelihood, with the
         # random effects in the model; each evaluation is a full fit at that size, warm-started

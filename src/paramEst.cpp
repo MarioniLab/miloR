@@ -736,6 +736,142 @@ arma::mat vectoriseZGeneticML(const arma::mat& Z, const Rcpp::List& u_indices,
 }
 
 
+void checkAliasedRE(const arma::mat& Z, const Rcpp::List& u_indices, const arma::mat& PREML,
+                    const arma::mat& Vinv){
+    // A random effect whose columns lie in the span of the fixed effects has P * Z_k = 0: the data carry no
+    // information on its variance, which would stay at its starting value and inflate the standard errors
+    for(int k=0; k < u_indices.size(); k++){
+        arma::uvec u_idx = u_indices[k];
+        const arma::mat Zk = Z.cols(u_idx - 1);
+        double info = arma::accu((PREML * Zk) % Zk);
+        double total = arma::accu((Vinv * Zk) % Zk);
+        if(info < 1e-8 * total){
+            Rcpp::stop("Random effect %i is collinear with the fixed effects - its variance is not identifiable", k+1);
+        }
+    }
+}
+
+
+arma::vec aiPhiSigma(const arma::mat& Z, const Rcpp::List& u_indices, const arma::mat& PREML,
+                     const arma::mat& Tmat, const arma::vec& ystar, const arma::vec& curr_par,
+                     const arma::vec& lower, const arma::vec& upper, arma::mat& AI){
+    // One bounded average information (AI) scoring step for par = (tau, sigma_1, ..., sigma_c), tau = 1/phi.
+    // The pseudo-variable has variance V* = sum_k sigma_k Z_k Z_k^T + tau * I + D^-1 with D^-1 known, so the
+    // inverse NB size is a variance component with the identity as its covariance, and can be estimated
+    // jointly with the others rather than by a separate search.
+    // Tmat is P for REML and V*^-1 for ML; the quadratic forms use the REML projection in both cases.
+    const int c = u_indices.size();
+    const int p = c + 1;
+    const int n = Z.n_rows;
+
+    arma::vec Py = PREML * ystar;
+    arma::mat KPy(n, p); // dV*/dpar_k * P * y*
+    arma::vec score(p);
+    KPy.col(0) = Py;
+    score[0] = 0.5 * (arma::dot(Py, Py) - arma::trace(Tmat));
+
+    for(int k=0; k < c; k++){
+        arma::uvec u_idx = u_indices[k];
+        const arma::mat Zk = Z.cols(u_idx - 1);
+        KPy.col(k+1) = Zk * (Zk.t() * Py);
+        score[k+1] = 0.5 * (arma::dot(Py, KPy.col(k+1)) - arma::accu((Tmat * Zk) % Zk));
+    }
+
+    AI = 0.5 * KPy.t() * (PREML * KPy);
+    AI = 0.5 * (AI + AI.t());
+
+    // scaled to unit diagonal, as tau and sigma can differ by orders of magnitude
+    arma::vec ai_sd = arma::sqrt(AI.diag());
+    if(all(ai_sd > 0)){
+        if(arma::rcond(AI / (ai_sd * ai_sd.t())) < 1e-9){
+            Rcpp::warning("Variance Component Hessian is computationally singular");
+        }
+    }
+
+    // maximise the local quadratic subject to the bounds: parameters start held if they are at a bound
+    // with the score pointing outwards, and any that would cross a bound are moved to it and held
+    arma::vec par = arma::min(arma::max(curr_par, lower), upper);
+    std::vector<bool> held(p, false);
+    for(int k=0; k < p; k++){
+        held[k] = (par[k] <= lower[k] && score[k] <= 0) || (par[k] >= upper[k] && score[k] >= 0);
+    }
+    arma::vec step(p, arma::fill::zeros);
+
+    for(int pass=0; pass < p; pass++){
+        std::vector<arma::uword> fr, hd;
+        for(int k=0; k < p; k++){
+            if(held[k]) hd.push_back(k); else fr.push_back(k);
+        }
+        if(fr.empty()) break;
+
+        arma::uvec F(fr);
+        arma::vec rhs = score.elem(F);
+        if(!hd.empty()){
+            arma::uvec H(hd);
+            rhs -= AI.submat(F, H) * step.elem(H);
+        }
+
+        arma::vec d;
+        bool ok = arma::solve(d, AI.submat(F, F), rhs, arma::solve_opts::no_approx);
+        if(!ok){
+            d = arma::pinv(AI.submat(F, F)) * rhs;
+        }
+
+        bool crossed = false;
+        for(unsigned int j=0; j < F.n_elem; j++){
+            arma::uword k = F[j];
+            double cand = par[k] + d[j];
+            if(cand < lower[k] || cand > upper[k]){
+                step[k] = (cand < lower[k] ? lower[k] : upper[k]) - par[k];
+                held[k] = true;
+                crossed = true;
+            } else{
+                step[k] = d[j];
+            }
+        }
+        if(!crossed) break;
+    }
+
+    return arma::min(arma::max(par + step, lower), upper);
+}
+
+
+arma::vec estHasemanElstonPhi(const arma::mat& Z, const Rcpp::List& u_indices, const arma::mat& P,
+                              const arma::mat& PZ, const arma::vec& ystar, const arma::mat& Dinv,
+                              const bool& nonneg){
+    // Haseman-Elston regression for (tau, sigma_1, ..., sigma_c), tau = 1/phi, from
+    // E[P y* y*^T P] - P D^-1 P = tau * P P + sum_k sigma_k P Z_k Z_k^T P
+    // For ML pass P = I and ystar = y* - X*beta
+    const int c = u_indices.size();
+    arma::uvec lower_indices = arma::trimatl_ind(arma::size(P));
+
+    arma::vec Py = P * ystar;
+    arma::mat PDi = P;
+    PDi.each_row() %= Dinv.diag().t();
+    arma::mat lhs = Py * Py.t() - PDi * P.t();
+    arma::vec Ybig = lhs(lower_indices);
+
+    arma::mat vecMat(lower_indices.n_elem, c+1);
+    arma::mat PPt = P * P.t();
+    vecMat.col(0) = PPt(lower_indices);
+
+    for(int k=0; k < c; k++){
+        arma::uvec u_idx = u_indices[k];
+        arma::mat PZk = PZ.cols(u_idx - 1);
+        arma::mat PKP = PZk * PZk.t();
+        vecMat.col(k+1) = PKP(lower_indices);
+    }
+
+    arma::vec par(c+1, arma::fill::zeros);
+    if(nonneg){
+        par = nnlsSolve(vecMat, Ybig, par, 0);
+    } else{
+        par = arma::solve(vecMat, Ybig, arma::solve_opts::fast);
+    }
+    return par;
+}
+
+
 double phiLineSearch(double disp, double lower, double upper, const int& c,
                      const arma::vec& mu, const arma::mat& Ginv, double pi,
                      const arma::vec& curr_u, const arma::vec& sigma,

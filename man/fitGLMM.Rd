@@ -19,7 +19,7 @@ fitGLMM(
   geno.only = FALSE,
   intercept.type = "fixed",
   solver = NULL,
-  dispersion.method = c("laplace", "fixed"),
+  dispersion.method = c("reml", "laplace", "fixed"),
   dispersion.interval = c(0.01, 10000)
 )
 }
@@ -44,8 +44,9 @@ fitGLMM(
 initial parameter values for the fixed (init.beta) and random effects (init.u), and glmm solver (see details).}
 
 \item{dispersion}{A scalar value for the dispersion of the negative binomial, given as the NB size parameter
-(\code{Var = mu + mu^2/dispersion}), i.e. 1/edgeR dispersion. Used as is when \code{dispersion.method="fixed"};
-ignored when \code{dispersion.method="laplace"}.}
+(\code{Var = mu + mu^2/dispersion}), i.e. 1/edgeR dispersion. The starting value when
+\code{dispersion.method="reml"}, the value used when \code{dispersion.method="fixed"}, and ignored when
+\code{dispersion.method="laplace"}.}
 
 \item{geno.only}{A logical value that flags the model to use either just the \code{matrix} `Kin` or the supplied random effects.}
 
@@ -58,15 +59,16 @@ set automatically.}
 \item{solver}{a character value that determines which optimisation algorithm is used for the variance components. Must be either
 HE (Haseman-Elston regression) or Fisher (Fisher scoring).}
 
-\item{dispersion.method}{A character scalar, either \emph{laplace} (default) or \emph{fixed}. With \emph{laplace} the
-NB size is estimated by maximising the Laplace approximation to the marginal likelihood with the random effects in
-the model (the profile over the NB size, with all other parameters re-estimated at each value). With \emph{fixed}
-it is kept at \code{dispersion}. A dispersion estimated without the random effects in the model (e.g. from edgeR) absorbs
-random effect variance and shrinks the variance component estimates. \emph{laplace} fits the model once per
-evaluation of the one-dimensional search, so it takes roughly 10 times longer than \emph{fixed}.}
+\item{dispersion.method}{A character scalar, how the NB size is estimated: \emph{reml} (default), \emph{laplace} or
+\emph{fixed}. With \emph{reml}, 1/size is estimated as an additional variance component, in the same iterations as
+the random effect variances (by ML if \code{REML=FALSE}). With \emph{laplace} the size maximises the Laplace
+approximation to the marginal likelihood, which refits the model for each value tried and is several times slower.
+With \emph{fixed} it is kept at \code{dispersion}; a value estimated without the random effects in the model (e.g.
+from edgeR) absorbs random effect variance. If a random effect has one independent level per observation, as with
+\code{intercept.type="random"}, \emph{reml} cannot separate it from the overdispersion and \emph{laplace} is used.}
 
-\item{dispersion.interval}{A numeric vector of length 2 giving the search interval for the NB size when
-\code{dispersion.method="laplace"}.}
+\item{dispersion.interval}{A numeric vector of length 2 giving the lower and upper bounds for the NB size when it is
+estimated. An estimate at the upper bound means no overdispersion beyond the Poisson was detected.}
 }
 \value{
 A list containing the GLMM output, including inference results. The list elements are as follows:

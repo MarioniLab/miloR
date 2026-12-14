@@ -38,6 +38,10 @@ using namespace Rcpp;
 //' @param maxit int maximum number of iterations if theta_conv is FALSE
 //' @param solver string which solver to use - either HE (Haseman-Elston regression) or Fisher scoring
 //' @param vardist string which variance form to use NB = negative binomial, P=Poisson [not yet implemented.]
+//' @param est_disp bool - estimate the NB size with the variance components (REML, or ML if REML is false),
+//' starting from curr_disp; if false the NB size is held at curr_disp
+//' @param disp_min double lower bound for the NB size when est_disp is true
+//' @param disp_max double upper bound for the NB size when est_disp is true
 //'
 //' @details Fit a NB-GLMM to the counts provided in \emph{y}. The model uses an iterative approach that
 //' switches between the joint fixed and random effect parameter inference, and the variance component
@@ -89,7 +93,8 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
                double theta_conv,
                const List& rlevels, double curr_disp, const bool& REML, const int& maxit,
                std::string solver,
-               std::string vardist){
+               std::string vardist,
+               const bool& est_disp, const double& disp_min, const double& disp_max){
 
     // no guarantee that Pi exists before C++ 20(?!?!?!)
     constexpr double pi = 3.14159265358979323846;
@@ -168,10 +173,22 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
 
     bool converged = false;
 
-    // the dispersion is held fixed within a fit; fitGLMM estimates it, if requested, by
-    // profiling the Laplace marginal likelihood over repeated fits (the conditional NB
-    // likelihood search used previously let the dispersion absorb the random effect variance)
+    // NB size phi: held at curr_disp, or estimated with the variance components as tau = 1/phi
+    // (see aiPhiSigma and estHasemanElstonPhi). The conditional NB likelihood search used previously
+    // let phi absorb the random effect variance.
+    if(est_disp){
+        curr_disp = std::min(std::max(curr_disp, disp_min), disp_max);
+    }
     update_disp = curr_disp;
+    arma::vec par_lower(c+1);
+    arma::vec par_upper(c+1);
+    par_lower.fill(constval);
+    par_upper.fill(arma::datum::inf);
+    par_lower[0] = 1.0/disp_max;
+    par_upper[0] = 1.0/disp_min;
+    double par_diff = 0.0; // largest unrelaxed change in (tau, sigma)
+    double relax = 1.0;
+    arma::vec prev_step(c+1, arma::fill::zeros);
 
     while(!meet_cond){
         curr_disp = update_disp;
@@ -211,14 +228,65 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
         // pre-compute matrics: P*Z and Vstar * Z
         arma::mat PZ = P * Z;
 
-        // pre-compute P*Z(j) * Z(j)^T
-        precomp_list = computePZList(u_indices, PZ, P, Z, solver);
+        // pre-compute P*Z(j) * Z(j)^T - the joint dispersion updates don't use it, so it is left until the end
+        if(!est_disp){
+            precomp_list = computePZList(u_indices, PZ, P, Z, solver);
+        }
 
         // choose between HE regression and Fisher scoring for variance components
         // would a hybrid approach work here? If any HE estimates are zero switch
         // to NNLS using these as the initial estimates?
 
-        if(solver == "HE"){
+        if(est_disp){
+            // joint update of tau = 1/phi and the variance components
+            arma::vec curr_par(c+1);
+            curr_par[0] = 1.0/curr_disp;
+            curr_par.tail(c) = curr_sigma;
+            arma::vec par_update(c+1);
+            const arma::mat PREML = REML ? P : computePREML(V_star_inv, X);
+
+            if(iters == 0){
+                checkAliasedRE(Z, u_indices, PREML, V_star_inv);
+            }
+
+            if(solver == "Fisher"){
+                arma::mat AI(c+1, c+1);
+                if(REML){
+                    par_update = aiPhiSigma(Z, u_indices, PREML, PREML, y_star, curr_par, par_lower, par_upper, AI);
+                } else{
+                    par_update = aiPhiSigma(Z, u_indices, PREML, V_star_inv, y_star,
+                                            curr_par, par_lower, par_upper, AI);
+                }
+                information_sigma = AI.submat(1, 1, c, c);
+            } else{
+                const arma::vec& he_y = REML ? y_star : y_resid;
+                par_update = estHasemanElstonPhi(Z, u_indices, P, PZ, he_y, Dinv, solver == "HE-NNLS");
+                if(any(par_update < 0.0)){
+                    // the constrained solution, not the truncated unconstrained one
+                    par_update = estHasemanElstonPhi(Z, u_indices, P, PZ, he_y, Dinv, true);
+                }
+                par_update = arma::min(arma::max(par_update, par_lower), par_upper);
+            }
+
+            // The updates can alternate around the solution, because the working response is recomputed
+            // from each one; Aitken relaxation sets the step length from successive steps. Convergence
+            // is assessed on the full, unrelaxed step.
+            arma::vec par_step = par_update - curr_par;
+            par_diff = arma::max(arma::abs(par_step));
+            if(iters > 0){
+                arma::vec dstep = par_step - prev_step;
+                double denom = arma::dot(dstep, dstep);
+                if(denom > 0){
+                    relax = std::min(std::max(-relax * arma::dot(prev_step, dstep)/denom, 0.1), 1.0);
+                }
+            }
+            prev_step = par_step;
+            par_update = curr_par + (relax * par_step);
+
+            update_disp = 1.0/par_update[0];
+            disp_diff = std::abs(curr_disp - update_disp);
+            sigma_update = par_update.tail(c);
+        } else if(solver == "HE"){
             // try Haseman-Elston regression instead of Fisher scoring
             if(REML){
                 sigma_update = estHasemanElston(Z, P, u_indices, y_star, PZ, W);
@@ -345,7 +413,7 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
         _thconv = all(theta_diff < theta_conv);
 
         bool _siconv = false;
-        _siconv = all(abs(sigma_diff) < theta_conv);
+        _siconv = all(abs(sigma_diff) < theta_conv) && (par_diff < theta_conv);
 
         bool _ithit = false;
         _ithit = iters > maxit;
@@ -373,7 +441,11 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
     arma::vec tscores(computeTScore(curr_beta, se));
 
     // VP_partial is empty for HE/HE-NNLS so needs to be populated
-    if(solver != "Fisher"){
+    if(est_disp){
+        arma::mat PZ = P * Z;
+        precomp_list = computePZList(u_indices, PZ, P, Z, solver);
+    }
+    if(solver != "Fisher" || est_disp){
         VP_partial = precomp_list["PZZt"];
     }
 

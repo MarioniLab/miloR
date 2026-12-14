@@ -51,6 +51,14 @@ arma::mat vectoriseZGenetic(const arma::mat& Z, const Rcpp::List& u_indices,
                             const arma::mat& P, const arma::mat& PZ, const arma::mat& Kin, const arma::mat& W);
 arma::mat vectoriseZGeneticML(const arma::mat& Z, const Rcpp::List& u_indices,
                             const arma::mat& Kin, const arma::mat& W);
+void checkAliasedRE(const arma::mat& Z, const Rcpp::List& u_indices, const arma::mat& PREML,
+                    const arma::mat& Vinv);
+arma::vec aiPhiSigma(const arma::mat& Z, const Rcpp::List& u_indices, const arma::mat& PREML,
+                     const arma::mat& Tmat, const arma::vec& ystar, const arma::vec& curr_par,
+                     const arma::vec& lower, const arma::vec& upper, arma::mat& AI);
+arma::vec estHasemanElstonPhi(const arma::mat& Z, const Rcpp::List& u_indices, const arma::mat& P,
+                              const arma::mat& PZ, const arma::vec& ystar, const arma::mat& Dinv,
+                              const bool& nonneg);
 double phiLineSearch(double disp, double lower, double upper, const int& c,
                      const arma::vec& mu, const arma::mat& Ginv, double pi,
                      const arma::vec& curr_u, const arma::vec& sigma,
