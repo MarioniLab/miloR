@@ -130,7 +130,7 @@ Do we have a good distribution of nhood sizes?
 plotNhoodSizeHist(pbmc.milo)
 ```
 
-The smallest nhood is 60 (we used k=60) - that should be sufficient for the number of samples (N~120)
+The smallest nhood is 60 (we used k=60) - that should be sufficient for the number of samples (N=80)
 
 # Demonstrating the GLMM syntax
 
@@ -150,11 +150,11 @@ table(pbmc.design$adjmfc.time)
 
 We encode the fixed effect variables as normal - but the random effects are different. We encode them as `(1|variable)` which tells the model that this is a random intercept.  There 
 are also random slopes GLMMs, but Milo doesn't currently work with these. There are few other arguments we have to pass to `testNhoods`. We need to consider what solver we use, as 
-the parameter estimation is a little more complex. The options are 'Fisher', 'HE' or 'HE-NNLS'; the latter refers to a constrained optimisation for the variance components. If at 
-any point during the optimisation negative variance estimates are encountered, then Milo will produce a warning message and automatically switch to 'HE-NNLS'. These negative variance 
-estimates are usually due to estimates close to zero, which is nonsensical for a variance parameter (they are bounded [0, +$\infty$). To prevent negative variances from the Fisher 
-solver, the constrained HE-NNLS re-frames the parameter estimation as a non-negative least squares problem, constraining negative estimates to ~0 (10$^{-8}$ by default). This has a 
-knock-on effect that the model solving might be close to singular - Milo will generate a warning for each nhood where this is the case. We therefore recommend you set `warning=FALSE` 
+the parameter estimation is a little more complex. The options are 'Fisher', 'HE' or 'HE-NNLS'; the latter refers to a constrained optimisation for the variance components. 
+Variance estimates that are close to zero can become negative during the optimisation, which is nonsensical for a variance parameter (they are bounded [0, +$\infty$)). The 'Fisher' solver 
+therefore keeps the variances above a small positive value (10$^{-8}$), and if the 'HE' solver gives a negative estimate then that step is repeated with the constrained HE-NNLS, which re-frames the 
+parameter estimation as a non-negative least squares problem. The overdispersion of the counts is estimated at the same time as the variance components. If the model solving is close to singular, then Milo 
+will generate a warning for each nhood where this is the case. We therefore recommend you set `warning=FALSE` 
 if running in an Rstudio notebook, or wrap the function call in `suppressWarnings()`.
 
 As a guideline, we recommend that you use `solver="Fisher"` in `testNhoods` with a GLMM - if the system is well conditioned then the performance is superior to the HE/HE-NNLS 
@@ -190,15 +190,16 @@ analysis.
 which(checkSeparation(pbmc.milo, design.df=pbmc.design, condition="adjmfc.time", min.val=10))
 ```
 
-Here we can see that nhood `r which(checkSeparation(pbmc.milo, design.df=pbmc.design, condition="adjmfc.time", min.val=10))` can be separated into counts >= 10 and < 10 on our test variable `adjmfc.time` - this is the same nhood that encounters a model failure in our GLMM. We 
-can also visualise the count distribution to confirm this using `plotNhoodCounts` (kindly contributed by Nick Hirschmüller).
+Here we can see that there are fewer than 10 cells in total in one of the levels of our test variable `adjmfc.time` for nhood(s) `r which(checkSeparation(pbmc.milo, design.df=pbmc.design, condition="adjmfc.time", min.val=10))`. 
+The GLMM can still converge for nhoods like these, but the results should be interpreted with care as there is little information in one of the groups. We can also visualise the count distribution to 
+confirm this using `plotNhoodCounts` (kindly contributed by Nick Hirschmüller).
 
 ```{r}
 plotNhoodCounts(pbmc.milo, which(checkSeparation(pbmc.milo, design.df=pbmc.design, condition="adjmfc.time", min.val=10)), 
                 design.df=pbmc.design, condition="adjmfc.time")
 ```
 
-This shows the extremely low counts in the d0 high group, or specifically, that only a single observation is non-zero.
+This shows the extremely low counts in the d0 high group, where most of the observations are zero.
 
 As with the GLM implementation, the GLMM calculates a log fold-change and corrected P-value for each neighbourhood, which indicates whether there is significant differential 
 abundance between conditions for `r sum(da_results$SpatialFDR < 0.1)` neighbourhoods. The hypothesis testing is slightly different - for the GLM we use `edgeR::glmQLFTest` which 
@@ -214,8 +215,8 @@ head(da_results[!is.na(da_results$logFC), ])
 Due to the way parameter estimation is performed in the GLMM, we can directly compute standard errors (SE column) - these are used to compute the subequent test statistic (tvalue) 
 and p-value. We next have the variance parameter estimate for each random effect variable (here 'tenx_lane variance'). As we use constrained optimisation to prevent negative 
 estimates some of these values will be bounded at 1e-8. We then have a column that determines which nhoods have converged - this can be useful for checking if, for example, the 
-inference is different between converged and not-converged nhoods. We also return the estimated dispersion value and the log pseudo-likelihood in addition the same columns in 
-the results table when using the GLM. 
+inference is different between converged and not-converged nhoods. We also return the log pseudo-likelihood in addition to the same columns in 
+the results table when using the GLM. Note that the GLMM log fold changes are on the natural log scale, whereas those from the GLM are log2. 
 
 We can inspect the distribution of the variance parameter estimates, and compare between the converged vs. not converged nhoods.
 
@@ -226,8 +227,9 @@ ggplot(da_results, aes(x=Converged, y=`tenx_lane_variance`)) +
     NULL
 ```
 
-This shows that the nhoods where the model didn't converge appear to have huge variance estimates - likely these are poorly conditioned systems, so the variance estimates aren't easy 
-to estimate. This can happen when the likelihood is not especially curved near the true value, so there's not much of a gradient to use for the solver.
+In this analysis the model did not converge for `r sum(!da_results$Converged, na.rm=TRUE)` out of `r nrow(da_results)` nhoods. Many of the variance estimates are at the lower bound of 10$^{-8}$, which means that there is no 
+evidence of variation between the 10X lanes for these nhoods. If a large number of nhoods don't converge, or if they have very large variance estimates, then these are likely to be poorly conditioned 
+systems. This can happen when the likelihood is not especially curved near the true value, so there's not much of a gradient to use for the solver.
 
 
 We can also inspect our results as we would for the GLM, by using the neighbourhood graph produced by `buildNhoodGraph`
@@ -278,8 +280,9 @@ ggplot(comp.da, aes(x=logFC.x, y=logFC.y)) +
     NULL
 ```
 
-This shows that the parameter estimates are extremely similar - this is what we _should_ expect to see. We can see that both models identify the nhoods with the strongest DA. The 
-difference appears in the nhoods that are more modestly DA - the GLMM has more power to identify these.
+This shows that the parameter estimates are highly correlated - this is what we _should_ expect to see. The GLMM values are smaller as they are natural log fold changes, while the GLM values are log2 fold 
+changes; multiply the GLMM values by `1/log(2)` (~1.44) to compare them directly. We can see that both models identify the nhoods with the strongest DA. The difference appears in the nhoods that are more 
+modestly DA - the GLMM identifies more of these.
 
 # A note on when to use GLMM vs. GLM
 
