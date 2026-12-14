@@ -606,7 +606,13 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
         if(out.nhoods != n.nhoods){
             warning("Output results DF missing nhood params - try re-running model with different formula")
         }
-        rownames(res) <- c(1:n.nhoods)
+        # keep the original nhood identifiers, as the GLM path does via the DGEList. Numbering from 1
+        # attaches results to the wrong nhoods if any were removed by subset.nhoods or min.mean
+        nh.names <- rownames(nhoodCounts(x))
+        if(is.null(nh.names)){
+            nh.names <- as.character(seq_len(nrow(nhoodCounts(x))))
+        }
+        rownames(res) <- nh.names[keep.nh]
     } else {
         # need to use legacy=TRUE to maintain original edgeR behaviour
         fit <- glmQLFit(dge, x.model, robust=robust, legacy=TRUE)
@@ -624,12 +630,13 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
 
     res$Nhood <- as.numeric(rownames(res))
     message("Performing spatial FDR correction with ", fdr.weighting[1], " weighting")
-    mod.spatialfdr <- graphSpatialFDR(x.nhoods=nhoods(x),
+    # graphSpatialFDR computes one weight per nhood, so it needs the same nhoods as the p-values
+    mod.spatialfdr <- graphSpatialFDR(x.nhoods=nhoods(x)[, keep.nh, drop=FALSE],
                                       graph=graph(x),
                                       weighting=fdr.weighting,
                                       k=x@.k,
                                       pvalues=res[order(res$Nhood), ]$PValue,
-                                      indices=nhoodIndex(x),
+                                      indices=nhoodIndex(x)[keep.nh],
                                       distances=nhoodDistances(x),
                                       reduced.dimensions=reducedDim(x, reduced.dim))
     res$SpatialFDR[order(res$Nhood)] <- mod.spatialfdr
