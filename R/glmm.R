@@ -7,6 +7,8 @@
 #' @param offsets A vector containing the (log) offsets to apply normalisation for different numbers of cells across samples.
 #' @param init.theta A column vector (m X 1 matrix) of initial estimates of fixed and random effect coefficients
 #' @param Kin A n x n covariance matrix to explicitly model variation between observations
+#' (e.g. a kinship or genetic relationship matrix). Small negative eigenvalues, down to -0.1 times the mean diagonal of
+#' \code{Kin}, are set to 0 with a message; anything more negative is an error.
 #' @param REML A logical value denoting whether REML (Restricted Maximum Likelihood) should be run. Default is TRUE.
 #' @param random.levels A list describing the random effects of the model, and for each, the different unique levels.
 #' @param glmm.control A list containing parameter values specifying the theta tolerance of the model, the maximum number of iterations to be run,
@@ -137,6 +139,10 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
             stop("Input covariance matrix and Z design matrix are discordant: ",
                  nrow(Z), "x", ncol(Z), ", ", nrow(Kin), "x", ncol(Kin))
         }
+
+        Kin.list <- kinshipRoot(Kin)
+        Kin <- Kin.list$K
+        Kin.root <- Kin.list$L
     }
 
     if(length(offsets) != length(y)){
@@ -210,7 +216,8 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
         ## augment Z with I
         ## Use K=LD^1/2(LD^1/2)^T instead of ZZ^T for GRM
         ## chol return L^T
-        geno.I <- t(chol(Kin))
+        ## or the symmetric square root if K is positive semi-definite - see kinshipRoot
+        geno.I <- Kin.root
         # geno.I <- diag(nrow(full.Z))
         colnames(geno.I) <- paste0("CovarMat", seq_len(ncol(geno.I)))
         full.Z <- do.call(cbind, list(full.Z, geno.I))
@@ -234,7 +241,8 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
         # full.Z <- initializeFullZ(Z, cluster_levels=random.levels)
         ## Use K=LD^1/2(LD^1/2)^T instead of ZZ^T for GRM
         ## chol return L^T
-        full.Z <- t(chol(Kin))
+        ## or the symmetric square root if K is positive semi-definite - see kinshipRoot
+        full.Z <- Kin.root
         # full.Z <- Z
         # should this be the matrix R?
         colnames(full.Z) <- paste0(names(random.levels), seq_len(ncol(full.Z)))
@@ -551,6 +559,71 @@ laplaceNBLogLik <- function(y, X, Z, offsets, beta, u, sigma, u_indices, disp){
     }
     ldet <- as.numeric(determinant(M, logarithm=TRUE)$modulus)
     ll - 0.5 * sum(u^2/g) - 0.5 * ldet
+}
+
+
+#' Matrix square root of a kinship matrix
+#'
+#' @param Kin A symmetric n x n \code{matrix}, e.g. a kinship or genetic relationship matrix (GRM)
+#' @param tol A numeric scalar, the largest negative eigenvalue that is tolerated, as a proportion of the mean diagonal
+#' of \code{Kin}
+#'
+#' @details The GLMM needs L such that LL^T = K. For a positive-definite K this is the Cholesky factor, and K is returned
+#' as is. A GRM is not guaranteed to be positive-definite: e.g. GCTA uses different estimators for the diagonal and
+#' off-diagonal elements, so (near-)duplicate samples can give a small negative eigenvalue. Negative eigenvalues down to
+#' \code{-tol * mean(diag(Kin))} are set to 0, which gives the closest positive semi-definite matrix to K, and L is its
+#' symmetric square root. A more negative eigenvalue means that K is not a covariance matrix, and is an error.
+#'
+#' The tolerance is relative to the mean diagonal, and not to the largest eigenvalue, because the latter increases with
+#' population structure. In simulated GCTA GRMs with 89 samples including a duplicated pair, the smallest eigenvalue was
+#' as low as -0.05 times the mean diagonal with 500 SNPs.
+#'
+#' @return \code{list} containing K, adjusted if necessary, and L.
+#' @author Mike Morgan
+#' @examples
+#' NULL
+#'
+#' @importFrom Matrix chol t diag
+#' @keywords internal
+kinshipRoot <- function(Kin, tol=0.1){
+    if(anyNA(Kin)){
+        stop("NA values in the input covariance matrix")
+    }
+
+    L <- tryCatch(suppressWarnings(t(chol(Kin))), error=function(err) NULL)
+    if(!is.null(L)){
+        return(list("K"=Kin, "L"=L))
+    }
+
+    K <- as.matrix(Kin)
+    if(!isSymmetric(unname(K))){
+        stop("Input covariance matrix is not symmetric")
+    }
+
+    K.eigen <- eigen(K, symmetric=TRUE)
+    min.eigen <- min(K.eigen$values)
+    scale.K <- mean(diag(K))
+
+    if(scale.K <= 0 || min.eigen < -tol * scale.K){
+        stop("Input covariance matrix is not positive semi-definite: smallest eigenvalue ", signif(min.eigen, 3),
+             ", mean diagonal ", signif(scale.K, 3), ". Negative eigenvalues are only tolerated down to -", tol,
+             " x the mean diagonal - check how the matrix was computed")
+    }
+
+    # eigenvalues at the level of rounding error, e.g. K has already been adjusted or is of reduced rank, are not reported
+    if(min.eigen < -1e-8 * scale.K){
+        message("Input covariance matrix has ", sum(K.eigen$values < -1e-8 * scale.K), " small negative eigenvalue(s), smallest ",
+                signif(min.eigen, 3), " - setting to 0")
+    }
+
+    vals <- pmax(K.eigen$values, 0)
+    U <- K.eigen$vectors
+    K.psd <- U %*% (vals * t(U))
+    L <- U %*% (sqrt(vals) * t(U))
+    dimnames(K.psd) <- dimnames(K)
+    rownames(L) <- rownames(K)
+
+    return(list("K"=(K.psd + t(K.psd))/2, "L"=L))
 }
 
 

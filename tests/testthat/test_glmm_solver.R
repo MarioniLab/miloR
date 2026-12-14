@@ -232,3 +232,130 @@ test_that("testNhoods GLMM log fold changes are not biased by unequal numbers of
     expect_lt(abs(mean(res$logFC)), 0.15)
     expect_gt(median(res$Batch_variance), 0.01)
 })
+
+##### ------- kinship matrices that are not positive-definite ------- #####
+# GCTA-type GRM: the diagonal and off-diagonal use different estimators, so a near-duplicate
+# pair of individuals can give a small negative eigenvalue. Two groups with different allele frequencies.
+simGRM <- function(n=60, n.snp=1000, n.discord=10){
+    group <- rep(0:1, length.out=n)
+    p0 <- runif(n.snp, 0.2, 0.5)
+    p1 <- pmin(pmax(p0 + rnorm(n.snp, 0, 0.1), 0.1), 0.9)
+    geno <- vapply(seq_len(n.snp), function(j) rbinom(n, 2, ifelse(group == 1, p1[j], p0[j])), numeric(n))
+    # individual 3 is a duplicate of individual 1, apart from a few discordant genotypes
+    geno[3, ] <- geno[1, ]
+    geno[3, seq_len(n.discord)] <- 2 - geno[3, seq_len(n.discord)]
+
+    freq <- colMeans(geno)/2
+    h <- 2 * freq * (1 - freq)
+    std <- sweep(sweep(geno, 2, 2 * freq), 2, sqrt(h), "/")
+    K <- tcrossprod(std)/n.snp
+    diag(K) <- 1 + colMeans((t(geno)^2 - (1 + 2 * freq) * t(geno) + 2 * freq^2)/h)
+    dimnames(K) <- list(paste0("ind", seq_len(n)), paste0("ind", seq_len(n)))
+    list(K=K, group=group)
+}
+
+# shift one eigenvalue of a kinship matrix to a given value
+setMinEigen <- function(K, value){
+    e <- eigen(K, symmetric=TRUE)
+    e$values[length(e$values)] <- value
+    out <- e$vectors %*% (e$values * t(e$vectors))
+    out <- (out + t(out))/2
+    dimnames(out) <- dimnames(K)
+    out
+}
+
+test_that("kinshipRoot keeps positive-definite matrices, adjusts small negative eigenvalues and rejects indefinite matrices", {
+    set.seed(6006)
+    K <- simGRM()$K
+    K.pd <- setMinEigen(K, 0.01)
+    expect_silent(pd <- miloR:::kinshipRoot(K.pd))
+    expect_identical(pd$K, K.pd)
+    expect_identical(pd$L, t(chol(K.pd)))
+
+    K.neg <- setMinEigen(K, -0.006)
+    expect_message(adj <- miloR:::kinshipRoot(K.neg), "1 small negative eigenvalue")
+    expect_equal(unname(tcrossprod(adj$L)), unname(adj$K), tolerance=1e-10)
+    expect_gt(min(eigen(adj$K, symmetric=TRUE)$values), -1e-10)
+    # the adjustment is no larger than the eigenvalue that was removed
+    expect_lt(max(abs(adj$K - K.neg)), 0.006 + 1e-10)
+    # a matrix that has been adjusted already is not reported again
+    expect_silent(miloR:::kinshipRoot(adj$K))
+
+    expect_error(miloR:::kinshipRoot(setMinEigen(K, -0.5)), "not positive semi-definite")
+    K.asym <- K.neg
+    K.asym[1, 2] <- K.asym[1, 2] + 0.1
+    expect_error(miloR:::kinshipRoot(K.asym), "not symmetric")
+    K.na <- K.pd
+    K.na[1, 2] <- NA
+    expect_error(miloR:::kinshipRoot(K.na), "NA values")
+})
+
+test_that("fitGLMM accepts a GRM with a small negative eigenvalue", {
+    set.seed(6007)
+    n <- 60
+    K.neg <- setMinEigen(simGRM(n)$K, -0.006)
+    K.pos <- setMinEigen(K.neg, 1e-6)
+    X <- cbind(Intercept=1, x=rbinom(n, 1, 0.4))
+    y <- rnbinom(n, mu=exp(log(50) + drop(t(chol(K.pos)) %*% rnorm(n, 0, 0.7))), size=10)
+    batch <- matrix(rep_len(1:5, n), ncol=1, dimnames=list(NULL, "batch"))
+    Z <- diag(n)
+    colnames(Z) <- paste0("Genetic", seq_len(n))
+    for(geno.only in c(TRUE, FALSE)){
+        if(geno.only){
+            re <- list(Z=Z, random.levels=list(Genetic=colnames(Z)))
+        } else{
+            re <- list(Z=batch, random.levels=list(batch=paste0("batch", 1:5)))
+        }
+        args <- c(re, list(X=X, y=y, offsets=rep(0, n), geno.only=geno.only, REML=TRUE,
+                           glmm.control=ctrl, dispersion=10, solver="Fisher"))
+        expect_message(fit.neg <- suppressWarnings(do.call(fitGLMM, c(args, list(Kin=K.neg)))), "setting to 0")
+        fit.pos <- suppressWarnings(do.call(fitGLMM, c(args, list(Kin=K.pos))))
+        expect_true(fit.neg$converged)
+        # same model as with the eigenvalue just above 0
+        expect_equal(unname(fit.neg$FE), unname(fit.pos$FE), tolerance=1e-3)
+        expect_equal(unname(fit.neg$SE), unname(fit.pos$SE), tolerance=1e-3)
+        expect_error(suppressWarnings(do.call(fitGLMM, c(args, list(Kin=setMinEigen(K.neg, -0.5))))),
+                     "not positive semi-definite")
+    }
+})
+
+##### ------- null calibration with permuted genotypes ------- #####
+test_that("Genotype effects are calibrated when genotypes are permuted within groups", {
+    set.seed(7007)
+    n <- 60
+    n.nh <- 10
+    n.perm <- 20
+    grm <- simGRM(n)
+    K <- setMinEigen(grm$K, -0.006)
+    L <- miloR:::kinshipRoot(setMinEigen(K, 0))$L
+    Z <- diag(n)
+    colnames(Z) <- paste0("Genetic", seq_len(n))
+
+    res <- NULL
+    for(h in seq_len(n.nh)){
+        # overdispersed counts: genetic variance 0.5 and NB size 5
+        y <- rnbinom(n, mu=exp(log(50) + 0.5 * grm$group + drop(L %*% rnorm(n, 0, sqrt(0.5)))), size=5)
+        for(r in seq_len(n.perm)){
+            g <- rbinom(n, 2, ifelse(grm$group == 1, 0.4, 0.2))
+            for(k in 0:1){
+                g[grm$group == k] <- sample(g[grm$group == k])
+            }
+            fit <- suppressMessages(suppressWarnings(
+                fitGLMM(X=cbind(Intercept=1, group=grm$group, snp=g), Z=Z, y=y, offsets=rep(0, n), Kin=K,
+                        geno.only=TRUE, random.levels=list(Genetic=colnames(Z)), REML=TRUE,
+                        glmm.control=ctrl, dispersion=5, solver="Fisher")))
+            res <- rbind(res, c(z=unname(fit$FE[3]/fit$SE[3]), p=fit$PVALS[3], conv=fit$converged))
+        }
+    }
+
+    # limits from the sampling error of 200 null tests, not from the observed values:
+    # the RMS of z has SE 0.05, and 10 tests with P < 0.05 are expected (99% binomial range 3 to 19)
+    expect_gt(mean(res[, "conv"]), 0.95)
+    expect_true(all(is.finite(res[, "z"])))
+    z.rms <- sqrt(mean(res[, "z"]^2))
+    expect_gt(z.rms, 0.8)
+    expect_lt(z.rms, 1.2)
+    n.sig <- sum(res[, "p"] < 0.05)
+    expect_gte(n.sig, 2)
+    expect_lte(n.sig, 20)
+})

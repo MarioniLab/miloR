@@ -34,7 +34,9 @@ fitGLMM(
 
 \item{init.theta}{A column vector (m X 1 matrix) of initial estimates of fixed and random effect coefficients}
 
-\item{Kin}{A n x n covariance matrix to explicitly model variation between observations}
+\item{Kin}{A n x n covariance matrix to explicitly model variation between observations
+(e.g. a kinship or genetic relationship matrix). Small negative eigenvalues, down to -0.1 times the mean diagonal of
+\code{Kin}, are set to 0 with a message; anything more negative is an error.}
 
 \item{random.levels}{A list describing the random effects of the model, and for each, the different unique levels.}
 
