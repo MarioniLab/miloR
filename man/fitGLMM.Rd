@@ -18,7 +18,9 @@ fitGLMM(
   dispersion = 1,
   geno.only = FALSE,
   intercept.type = "fixed",
-  solver = NULL
+  solver = NULL,
+  dispersion.method = c("laplace", "fixed"),
+  dispersion.interval = c(0.01, 10000)
 )
 }
 \arguments{
@@ -41,7 +43,9 @@ fitGLMM(
 \item{glmm.control}{A list containing parameter values specifying the theta tolerance of the model, the maximum number of iterations to be run,
 initial parameter values for the fixed (init.beta) and random effects (init.u), and glmm solver (see details).}
 
-\item{dispersion}{A scalar value for the initial dispersion of the negative binomial.}
+\item{dispersion}{A scalar value for the dispersion of the negative binomial, given as the NB size parameter
+(\code{Var = mu + mu^2/dispersion}), i.e. 1/edgeR dispersion. Used as is when \code{dispersion.method="fixed"};
+ignored when \code{dispersion.method="laplace"}.}
 
 \item{geno.only}{A logical value that flags the model to use either just the \code{matrix} `Kin` or the supplied random effects.}
 
@@ -53,6 +57,16 @@ set automatically.}
 
 \item{solver}{a character value that determines which optimisation algorithm is used for the variance components. Must be either
 HE (Haseman-Elston regression) or Fisher (Fisher scoring).}
+
+\item{dispersion.method}{A character scalar, either \emph{laplace} (default) or \emph{fixed}. With \emph{laplace} the
+NB size is estimated by maximising the Laplace approximation to the marginal likelihood with the random effects in
+the model (the profile over the NB size, with all other parameters re-estimated at each value). With \emph{fixed}
+it is kept at \code{dispersion}. A dispersion estimated without the random effects in the model (e.g. from edgeR) absorbs
+random effect variance and shrinks the variance component estimates. \emph{laplace} fits the model once per
+evaluation of the one-dimensional search, so it takes roughly 10 times longer than \emph{fixed}.}
+
+\item{dispersion.interval}{A numeric vector of length 2 giving the search interval for the NB size when
+\code{dispersion.method="laplace"}.}
 }
 \value{
 A list containing the GLMM output, including inference results. The list elements are as follows:

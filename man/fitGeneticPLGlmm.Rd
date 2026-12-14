@@ -35,7 +35,9 @@ observations}
 
 \item{K}{mat - sparse matrix that defines the known covariance patterns between
 individual observations. For example, a kinship matrix will then adjust for the
-known/estimated genetic relationships between observations.}
+known/estimated genetic relationships between observations.
+The columns of \emph{Z} for the last random effect must hold a factor L of K with
+LL^T = K (fitGLMM uses the Cholesky factor), so that this random effect has covariance sigma * K.}
 
 \item{muvec}{vec vector of estimated phenotype means}
 

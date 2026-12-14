@@ -104,8 +104,6 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
     bool meet_cond = false;
     double constval = 1e-8; // value at which to constrain values
     double _intercept = constval; // intercept for HE regression?? need a better estimate.
-    double delta_up = 2.0 * curr_disp;
-    double delta_lo = 1e-2; // this needs to be non-zero
     double update_disp = 0.0;
     double disp_diff = 0.0;
 
@@ -169,19 +167,11 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
     }
 
     bool converged = false;
-    bool _phi_est = true; // control if we re-estimate phi or not
 
-    // // initial optimisation of dispersion
-    update_disp = phiGoldenSearch(curr_disp, delta_lo, delta_up, c,
-                                  muvec, G_inv, pi,
-                                  curr_u, curr_sigma, y);
-
-    disp_diff = abs(curr_disp - update_disp);
-    // curr_disp = update_disp;
-    // make the upper and lower bounds based on the current value,
-    // but 0 < lo < up < ??
-    delta_lo = std::max(1e-2, curr_disp - (curr_disp*0.5));
-    delta_up = std::max(1e-2, curr_disp);
+    // the dispersion is held fixed within a fit; fitGLMM estimates it, if requested, by
+    // profiling the Laplace marginal likelihood over repeated fits (the conditional NB
+    // likelihood search used previously let the dispersion absorb the random effect variance)
+    update_disp = curr_disp;
 
     while(!meet_cond){
         curr_disp = update_disp;
@@ -198,6 +188,8 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
 
         Dinv = D.i();
         y_star = computeYStar(X, curr_beta, Z, Dinv, curr_u, y, offsets);
+        // ML HE regressions need y* with the fixed effects removed (REML uses P * y*)
+        arma::vec y_resid = y_star - (X * curr_beta);
         Vmu = computeVmu(muvec, curr_disp, vardist);
 
         W = computeW(curr_disp, Dinv, vardist);
@@ -229,21 +221,21 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
         if(solver == "HE"){
             // try Haseman-Elston regression instead of Fisher scoring
             if(REML){
-                sigma_update = estHasemanElston(Z, P, u_indices, y_star, PZ);
+                sigma_update = estHasemanElston(Z, P, u_indices, y_star, PZ, W);
             } else{
-                sigma_update = estHasemanElstonML(Z, u_indices, y_star);
+                sigma_update = estHasemanElstonML(Z, u_indices, y_resid, W);
             }
 
         } else if(solver == "HE-NNLS"){
             arma::dvec _curr_sigma(c+1, arma::fill::zeros);
 
             if(REML){
-                _sigma_update = estHasemanElstonConstrained(Z, P, u_indices, y_star, _curr_sigma, iters, PZ);
+                _sigma_update = estHasemanElstonConstrained(Z, P, u_indices, y_star, _curr_sigma, iters, PZ, W);
                 _intercept = _sigma_update[0];
                 sigma_update = _sigma_update.tail(c);
 
             } else{
-                _sigma_update = estHasemanElstonConstrainedML(Z, u_indices, y_star, _curr_sigma, iters);
+                _sigma_update = estHasemanElstonConstrainedML(Z, u_indices, y_resid, _curr_sigma, iters, W);
                 _intercept = _sigma_update[0];
                 sigma_update = _sigma_update.tail(c);
             }
@@ -287,11 +279,11 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
             arma::dvec _curr_sigma(c+1, arma::fill::zeros);
 
             if(REML){
-                _sigma_update = estHasemanElstonConstrained(Z, P, u_indices, y_star, _curr_sigma, iters, PZ);
+                _sigma_update = estHasemanElstonConstrained(Z, P, u_indices, y_star, _curr_sigma, iters, PZ, W);
                 _intercept = _sigma_update[0];
                 sigma_update = _sigma_update.tail(c);
             } else{
-                _sigma_update = estHasemanElstonConstrainedML(Z, u_indices, y_star, _curr_sigma, iters);
+                _sigma_update = estHasemanElstonConstrainedML(Z, u_indices, y_resid, _curr_sigma, iters, W);
                 _intercept = _sigma_update[0];
                 sigma_update = _sigma_update.tail(c);
             }
@@ -317,22 +309,6 @@ List fitPLGlmm(const arma::mat& Z, const arma::mat& X, arma::vec muvec,
 
         curr_G = initialiseG(u_indices, curr_sigma);
         G_inv = invGmat(u_indices, curr_sigma);
-
-        // Update the dispersion with the new variances
-        // only update if diff is > 1e-2
-        if(disp_diff > 1e-2){
-            update_disp = phiGoldenSearch(curr_disp, delta_lo, delta_up, c,
-                                          muvec, G_inv, pi,
-                                          curr_u, curr_sigma, y);
-
-            disp_diff = abs(curr_disp - update_disp);
-            // curr_disp = update_disp;
-            // make the upper and lower bounds based on the current value,
-            // but 0 < lo < up < ??
-            delta_lo = std::max(1e-2, update_disp - (update_disp*0.5));
-            delta_up = std::max(1e-2, update_disp);
-        }
-        disp_diff = abs(curr_disp - update_disp);
 
         // Next, solve pseudo-likelihood GLMM equations to compute solutions for B and u
         // compute the coefficient matrix

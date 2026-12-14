@@ -11,7 +11,17 @@
 #' @param random.levels A list describing the random effects of the model, and for each, the different unique levels.
 #' @param glmm.control A list containing parameter values specifying the theta tolerance of the model, the maximum number of iterations to be run,
 #' initial parameter values for the fixed (init.beta) and random effects (init.u), and glmm solver (see details).
-#' @param dispersion A scalar value for the initial dispersion of the negative binomial.
+#' @param dispersion A scalar value for the dispersion of the negative binomial, given as the NB size parameter
+#' (\code{Var = mu + mu^2/dispersion}), i.e. 1/edgeR dispersion. Used as is when \code{dispersion.method="fixed"};
+#' ignored when \code{dispersion.method="laplace"}.
+#' @param dispersion.method A character scalar, either \emph{laplace} (default) or \emph{fixed}. With \emph{laplace} the
+#' NB size is estimated by maximising the Laplace approximation to the marginal likelihood with the random effects in
+#' the model (the profile over the NB size, with all other parameters re-estimated at each value). With \emph{fixed}
+#' it is kept at \code{dispersion}. A dispersion estimated without the random effects in the model (e.g. from edgeR) absorbs
+#' random effect variance and shrinks the variance component estimates. \emph{laplace} fits the model once per
+#' evaluation of the one-dimensional search, so it takes roughly 10 times longer than \emph{fixed}.
+#' @param dispersion.interval A numeric vector of length 2 giving the search interval for the NB size when
+#' \code{dispersion.method="laplace"}.
 #' @param geno.only A logical value that flags the model to use either just the \code{matrix} `Kin` or the supplied random effects.
 #' @param solver a character value that determines which optimisation algorithm is used for the variance components. Must be either
 #' HE (Haseman-Elston regression) or Fisher (Fisher scoring).
@@ -77,7 +87,7 @@
 #'
 #' @importMethodsFrom Matrix %*%
 #' @importFrom Matrix Matrix solve crossprod kronecker chol
-#' @importFrom stats runif var
+#' @importFrom stats runif var optimize
 #' @importFrom BiocParallel bpstopOnError
 #' @export
 fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
@@ -87,7 +97,10 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
                                       init.u=NULL, solver=NULL),
                     dispersion = 1, geno.only=FALSE,
                     intercept.type="fixed",
-                    solver=NULL){
+                    solver=NULL, dispersion.method=c("laplace", "fixed"),
+                    dispersion.interval=c(1e-2, 1e4)){
+
+    dispersion.method <- match.arg(dispersion.method)
 
     if(!is.null(solver)){
         glmm.control$solver <- solver
@@ -111,25 +124,38 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
     theta.conv <- glmm.control[["theta.tol"]] # convergence for the parameters
     max.hit <- glmm.control[["max.iter"]]
 
+    # covariance matrix dimensions; checked before the offsets are used below
+    if(!is.null(Kin)){
+        # Kin must be nXn
+        if(nrow(Kin) != ncol(Kin)){
+            stop("Input covariance matrix is not square: ", nrow(Kin), "x", ncol(Kin))
+        }
+
+        if(isFALSE(geno.only) & nrow(Kin) != nrow(Z)){
+            stop("Input covariance matrix and Z design matrix are discordant: ",
+                 nrow(Z), "x", ncol(Z), ", ", nrow(Kin), "x", ncol(Kin))
+        }
+    }
+
+    if(length(offsets) != length(y)){
+        stop("Length of offsets (", length(offsets), ") and y (", length(y), ") are discordant")
+    }
+
+    if(any(is.infinite(offsets))){
+        stop("Infinite values in initial estimates - reconsider model (infinite offsets)")
+    }
+
     # OLS for the betas is usually a good starting point for NR
+    # the offsets are part of the linear predictor, so remove them from the response
+    log.y.off <- log(y + 1) - offsets
     if(is.null(glmm.control[["init.beta"]])){
-        curr_beta <- solve((t(X) %*% X)) %*% t(X) %*% log(y + 1)
+        curr_beta <- solve((t(X) %*% X)) %*% t(X) %*% log.y.off
     } else{
         curr_beta = matrix(glmm.control[["init.beta"]], ncol=1)
     }
     rownames(curr_beta) <- colnames(X)
 
     if(isFALSE(geno.only) & !is.null(Kin)){
-        # Kin must be nXn
-        if(nrow(Kin) != ncol(Kin)){
-            stop("Input covariance matrix is not square: ", nrow(Kin), "x", ncol(Kin))
-        }
-
-        if(nrow(Kin) != nrow(Z)){
-            stop("Input covariance matrix and Z design matrix are discordant: ",
-                 nrow(Z), "x", ncol(Z), ", ", nrow(Kin), "x", ncol(Kin))
-        }
-
         # create full Z with expanded random effect levels
         # add a residual variance parameter
         full.Z <- initializeFullZ(Z=Z, cluster_levels=random.levels)
@@ -149,7 +175,7 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
             # e_0 = Y- X\beta
             # Z_ij are the j columns of random effect variable i
 
-            e0 <- log(y+1) - (X %*% curr_beta)
+            e0 <- log.y.off - (X %*% curr_beta)
             sig0 <- ((t(e0) %*% e0)/nrow(X))[1, 1] # this should be a scalar
             eyeN <- matrix(0L, ncol=nrow(X), nrow=nrow(X))
             diag(eyeN) <- 1
@@ -202,11 +228,6 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
         #compute variance-covariance matrix G
         curr_G <- initialiseG(cluster_levels=random.levels, sigmas=curr_sigma, Kin=Kin)
     } else if(isTRUE(geno.only) & !is.null(Kin)){
-        # Kin must be nXn
-        if(nrow(Kin) != ncol(Kin)){
-            stop("Input covariance matrix is not square: ", nrow(Kin), "x", ncol(Kin))
-        }
-
         # if we only have a GRM then Z _is_ full.Z?
         # full.Z <- initializeFullZ(Z, cluster_levels=random.levels)
         ## Use K=LD^1/2(LD^1/2)^T instead of ZZ^T for GRM
@@ -231,7 +252,7 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
             # e_0 = Y- X\beta
             # Z_ij are the j columns of random effect variable i
 
-            e0 <- log(y+1) - (X %*% curr_beta)
+            e0 <- log.y.off - (X %*% curr_beta)
             sig0 <- ((t(e0) %*% e0)/nrow(X))[1, 1] # this should be a scalar
             eyeN <- matrix(0L, ncol=nrow(X), nrow=nrow(X))
             diag(eyeN) <- 1
@@ -284,7 +305,7 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
             # e_0 = Y- X\beta
             # Z_ij are the j columns of random effect variable i
 
-            e0 <- log(y+1) - (X %*% curr_beta)
+            e0 <- log.y.off - (X %*% curr_beta)
             sig0 <- ((t(e0) %*% e0)/nrow(X))[1, 1] # this should be a scalar
             eyeN <- matrix(0L, ncol=nrow(X), nrow=nrow(X))
             diag(eyeN) <- 1
@@ -367,35 +388,73 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
     curr_u <- curr_u[, 1]
     curr_theta <- curr_theta[, 1]
 
-    if(is.null(Kin)){
-        final.list <- tryCatch(fitPLGlmm(Z=full.Z, X=X, muvec=mu.vec, offsets=offsets, curr_beta=curr_beta,
-                                         curr_theta=curr_theta, curr_u=curr_u, curr_sigma=curr_sigma,
-                                         curr_G=as.matrix(curr_G), y=y, u_indices=u_indices, theta_conv=theta.conv, rlevels=random.levels,
-                                         curr_disp=dispersion, REML=REML, maxit=max.hit, solver=glmm.control$solver, vardist="NB"),
-                               error=function(err){
-                                   return(list("FE"=NA, "RE"=NA, "Sigma"=NA,
-                                               "converged"=FALSE, "Iters"=NA, "Dispersion"=NA,
-                                               "Hessian"=NA, "SE"=NA, "t"=NA, "PSVAR"=NA,
-                                               "COEFF"=NA, "P"=NA, "Vpartial"=NA, "Ginv"=NA,
-                                               "Vsinv"=NA, "Winv"=NA, "VCOV"=NA, "LOGLIHOOD"=NA,
-                                               "DF"=NA, "PVALS"=NA,
-                                               "ERROR"=err))
-                                   })
+    fail.list <- function(err){
+        return(list("FE"=NA, "RE"=NA, "Sigma"=NA,
+                    "converged"=FALSE, "Iters"=NA, "Dispersion"=NA,
+                    "Hessian"=NA, "SE"=NA, "t"=NA, "PSVAR"=NA,
+                    "COEFF"=NA, "P"=NA, "Vpartial"=NA, "Ginv"=NA,
+                    "Vsinv"=NA, "Winv"=NA, "VCOV"=NA, "LOGLIHOOD"=NA,
+                    "DF"=NA, "PVALS"=NA,
+                    "ERROR"=err))
+    }
+
+    # fit the model at a fixed NB size (disp); start = list(beta, u, sigma) warm-starts the fit
+    runPLGlmm <- function(disp, start=NULL){
+        s.beta <- curr_beta
+        s.u <- curr_u
+        s.sigma <- curr_sigma
+        s.G <- as.matrix(curr_G)
+        s.mu <- mu.vec
+        if(!is.null(start)){
+            s.beta <- as.vector(start$beta)
+            s.u <- as.vector(start$u)
+            s.sigma <- pmax(as.vector(start$sigma), 1e-8)
+            g.diag <- numeric(ncol(full.Z))
+            for(k in seq_along(u_indices)){
+                g.diag[u_indices[[k]]] <- s.sigma[k]
+            }
+            s.G <- diag(g.diag, ncol(full.Z))
+            s.mu <- as.vector(exp(offsets + (X %*% s.beta) + (full.Z %*% s.u)))
+        }
+        s.theta <- c(s.beta, s.u)
+
+        if(is.null(Kin)){
+            tryCatch(fitPLGlmm(Z=full.Z, X=X, muvec=s.mu, offsets=offsets, curr_beta=s.beta,
+                               curr_theta=s.theta, curr_u=s.u, curr_sigma=s.sigma,
+                               curr_G=s.G, y=y, u_indices=u_indices, theta_conv=theta.conv, rlevels=random.levels,
+                               curr_disp=disp, REML=REML, maxit=max.hit, solver=glmm.control$solver, vardist="NB"),
+                     error=fail.list)
+        } else{
+            tryCatch(fitGeneticPLGlmm(Z=full.Z, X=X, K=as.matrix(Kin), offsets=offsets,
+                                      muvec=s.mu, curr_beta=s.beta,
+                                      curr_theta=s.theta, curr_u=s.u, curr_sigma=s.sigma,
+                                      curr_G=s.G, y=y, u_indices=u_indices, theta_conv=theta.conv, rlevels=random.levels,
+                                      curr_disp=disp, REML=REML, maxit=max.hit, solver=glmm.control$solver, vardist="NB"),
+                     error=fail.list)
+        }
+    }
+
+    if(dispersion.method == "fixed"){
+        final.list <- runPLGlmm(dispersion)
     } else{
-        final.list <- tryCatch(fitGeneticPLGlmm(Z=full.Z, X=X, K=as.matrix(Kin), offsets=offsets,
-                                                muvec=mu.vec, curr_beta=curr_beta,
-                                                curr_theta=curr_theta, curr_u=curr_u, curr_sigma=curr_sigma,
-                                                curr_G=curr_G, y=y, u_indices=u_indices, theta_conv=theta.conv, rlevels=random.levels,
-                                                curr_disp=dispersion, REML=REML, maxit=max.hit, solver=glmm.control$solver, vardist="NB"),
-                               error=function(err){
-                                   return(list("FE"=NA, "RE"=NA, "Sigma"=NA,
-                                               "converged"=FALSE, "Iters"=NA, "Dispersion"=NA,
-                                               "Hessian"=NA, "SE"=NA, "t"=NA, "PSVAR"=NA,
-                                               "COEFF"=NA, "P"=NA, "Vpartial"=NA, "Ginv"=NA,
-                                               "Vsinv"=NA, "Winv"=NA, "VCOV"=NA, "LOGLIHOOD"=NA,
-                                               "DF"=NA, "PVALS"=NA,
-                                               "ERROR"=err))
-                                   })
+        # profile the NB size on the Laplace approximation to the marginal likelihood, with the
+        # random effects in the model; each evaluation is a full fit at that size, warm-started
+        # from the previous converged fit
+        warm <- NULL
+        profile.obj <- function(log.disp){
+            fit <- runPLGlmm(exp(log.disp), start=warm)
+            if(!isTRUE(fit$converged) || any(is.na(fit$FE))){
+                return(-.Machine$double.xmax)
+            }
+            warm <<- list(beta=fit$FE, u=fit$RE, sigma=fit$Sigma)
+            laplaceNBLogLik(y=y, X=X, Z=full.Z, offsets=offsets, beta=fit$FE, u=fit$RE,
+                            sigma=fit$Sigma, u_indices=u_indices, disp=exp(log.disp))
+        }
+        disp.opt <- optimize(profile.obj, interval=log(dispersion.interval), maximum=TRUE, tol=1e-2)
+        final.list <- runPLGlmm(exp(disp.opt$maximum), start=warm)
+        if(disp.opt$objective <= -.Machine$double.xmax){
+            warning("No converged fit during the dispersion search - consider dispersion.method='fixed'")
+        }
     }
 
     if(!all(is.na(unlist(final.list[c(1:3)])))){
@@ -424,6 +483,46 @@ fitGLMM <- function(X, Z, y, offsets, init.theta=NULL, Kin=NULL,
     }
 
     return(final.list)
+}
+
+
+#' Laplace approximation to the NB-GLMM marginal log-likelihood
+#'
+#' @param y numeric vector of counts
+#' @param X fixed effect design matrix
+#' @param Z full random effect design matrix (one column per random effect level)
+#' @param offsets numeric vector of log offsets
+#' @param beta,u fixed effect estimates and random effect modes
+#' @param sigma variance component per random effect variable
+#' @param u_indices list of column indices of \code{Z} for each random effect variable
+#' @param disp NB size (Var = mu + mu^2/disp)
+#'
+#' @details Evaluates log f(y | u) - u^T G^-1 u/2 - log|I + W^1/2 Z G Z^T W^1/2|/2 at the random effect modes,
+#' with W = diag(mu/(1 + mu/disp)), the GLM working weights for the log link.
+#'
+#' @return numeric scalar
+#' @keywords internal
+#' @importFrom stats dnbinom
+laplaceNBLogLik <- function(y, X, Z, offsets, beta, u, sigma, u_indices, disp){
+    n <- nrow(Z)
+    q <- ncol(Z)
+    g <- numeric(q)
+    for(k in seq_along(u_indices)){
+        g[u_indices[[k]]] <- sigma[k]
+    }
+    g <- pmax(g, 1e-8)
+    mu <- as.vector(exp(offsets + (X %*% beta) + (Z %*% u)))
+    ll <- sum(dnbinom(y, size=disp, mu=mu, log=TRUE))
+    w <- mu/(1 + mu/disp)
+    A <- Z * rep(sqrt(g), each=n) # Z G^1/2
+    if(q < n){
+        M <- diag(q) + crossprod(A, A * w)
+    } else{
+        sw <- sqrt(w)
+        M <- diag(n) + (sw * tcrossprod(A)) * rep(sw, each=n)
+    }
+    ldet <- as.numeric(determinant(M, logarithm=TRUE)$modulus)
+    ll - 0.5 * sum(u^2/g) - 0.5 * ldet
 }
 
 

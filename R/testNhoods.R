@@ -473,8 +473,10 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
         # re-scale these to allow for non-zero variances
         dispersion <- dge$tagwise.dispersion
 
-        # I think these need to be logged
-        offsets <- log(dge$samples$norm.factors)
+        # log effective library sizes, as used by edgeR for the GLM path:
+        # log(lib.size * norm.factors). Using log(norm.factors) alone left the
+        # library size (cells per sample) out of the GLMM.
+        offsets <- log(dge$samples$lib.size * dge$samples$norm.factors)
 
         # if glmm.solver isn't set but is running GLMM
         if(is.null(glmm.solver) & isTRUE(is.lmm)){

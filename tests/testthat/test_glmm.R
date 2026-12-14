@@ -110,9 +110,10 @@ test_that("Infinite and NA values fail as expected", {
     expect_error(fitGLMM(X=na.X, Z=Z, y=y, offsets=rep(0, nrow(X)), random.levels=random.levels, REML = TRUE,
                          dispersion=dispersion, glmm.control=mmcontrol), "NAs values in initial estimates")
 
-    # force infinite values with large offsets
+    # force infinite values with a large offset; a constant offset is absorbed by the intercept,
+    # so only one observation gets the large value
     set.seed(42)
-    expect_error(fitGLMM(X=X, Z=Z, y=y, offsets=rep(10000, nrow(X)), random.levels=random.levels, REML = TRUE,
+    expect_error(fitGLMM(X=X, Z=Z, y=y, offsets=c(10000, rep(0, nrow(X)-1)), random.levels=random.levels, REML = TRUE,
                          dispersion=dispersion, glmm.control=mmcontrol), "Infinite values in initial estimates - reconsider model")
 
 })

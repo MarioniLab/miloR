@@ -66,6 +66,7 @@ Suggests:
     magick,
     RCurl,
     MASS,
+    glmmTMB,
     curl,
     scRNAseq,
     graphics,

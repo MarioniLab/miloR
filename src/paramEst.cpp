@@ -7,6 +7,8 @@
 #include <omp.h>
 #endif
 #include<cmath>
+#include<vector>
+#include<algorithm>
 
 // [[Rcpp::depends(RcppArmadillo)]]
 // [[Rcpp::plugins(openmp)]]
@@ -232,7 +234,7 @@ arma::mat computeZstar(const arma::mat& Z, const arma::vec& curr_sigma, const Rc
 
 
 arma::vec estHasemanElstonGenetic(const arma::mat& Z, const arma::mat& PREML, const arma::mat& PZ,
-                                  const Rcpp::List& u_indices, const arma::vec& ystar, const arma::mat& Kin){
+                                  const Rcpp::List& u_indices, const arma::vec& ystar, const arma::mat& Kin, const arma::mat& W){
     // use HasemanElston regression to estimate variance components
     // vectorize everything
     // we will also estimate a "residual" variance parameter
@@ -253,7 +255,7 @@ arma::vec estHasemanElstonGenetic(const arma::mat& Z, const arma::mat& PREML, co
 
     // sequentially vectorise ZZ^T - this automatically adds a vectorised identity matrix
     // for the "residual" variance
-    arma::mat vecZ = vectoriseZGenetic(Z, u_indices, PREML, PZ, Kin); // projection already applied
+    arma::mat vecZ = vectoriseZGenetic(Z, u_indices, PREML, PZ, Kin, W); // projection already applied
 
     // solve by linear least squares
     arma::vec he_update(c+1);
@@ -267,7 +269,7 @@ arma::vec estHasemanElstonGenetic(const arma::mat& Z, const arma::mat& PREML, co
 
 arma::vec estHasemanElston(const arma::mat& Z, const arma::mat& PREML,
                            const Rcpp::List& u_indices, const arma::vec& ystar,
-                           const arma::mat& PZ){
+                           const arma::mat& PZ, const arma::mat& W){
     // use HasemanElston regression to estimate variance components
     // vectorize everything
     // we will also estimate a "residual" variance parameter
@@ -289,7 +291,7 @@ arma::vec estHasemanElston(const arma::mat& Z, const arma::mat& PREML,
 
     // sequentially vectorise ZZ^T - this automatically adds a vectorised identity matrix
     // for the "residual" variance
-    arma::mat vecZ = vectoriseZ(Z, u_indices, PREML, PZ); // projection already applied
+    arma::mat vecZ = vectoriseZ(Z, u_indices, PREML, PZ, W); // projection already applied
 
     // solve by linear least squares
     arma::vec he_update(c+1);
@@ -300,7 +302,7 @@ arma::vec estHasemanElston(const arma::mat& Z, const arma::mat& PREML,
 }
 
 
-arma::vec estHasemanElstonML(const arma::mat& Z, const Rcpp::List& u_indices, const arma::vec& ystar){
+arma::vec estHasemanElstonML(const arma::mat& Z, const Rcpp::List& u_indices, const arma::vec& ystar, const arma::mat& W){
     // use HasemanElston regression to estimate variance components
     // vectorize everything
     // we will also estimate a "residual" variance parameter
@@ -318,7 +320,7 @@ arma::vec estHasemanElstonML(const arma::mat& Z, const Rcpp::List& u_indices, co
     // sequentially vectorise ZZ^T - this automatically adds a vectorised identity matrix
     // for the "residual" variance
     arma::mat vecZ(nsq, c+1);
-    vecZ = vectoriseZML(Z, u_indices); // projection already applied
+    vecZ = vectoriseZML(Z, u_indices, W); // projection already applied
 
     // solve by linear least squares
     arma::vec he_update(c+1);
@@ -332,7 +334,7 @@ arma::vec estHasemanElstonML(const arma::mat& Z, const Rcpp::List& u_indices, co
 
 arma::vec estHasemanElstonConstrained(const arma::mat& Z, const arma::mat& PREML, const Rcpp::List& u_indices,
                                       const arma::vec& ystar, arma::vec he_update, const int& Iters,
-                                      const arma::mat& PZ){
+                                      const arma::mat& PZ, const arma::mat& W){
     // use constrained HasemanElston regression to estimate variance components - using a NNLS estimator
     // vectorize everything
     // we will also estimate a "residual" variance parameter
@@ -352,7 +354,7 @@ arma::vec estHasemanElstonConstrained(const arma::mat& Z, const arma::mat& PREML
 
     // sequentially vectorise ZZ^T - this automatically adds a vectorised identity matrix
     // for the "residual" variance
-    arma::mat vecZ = vectoriseZ(Z, u_indices, PREML, PZ); // projection already applied
+    arma::mat vecZ = vectoriseZ(Z, u_indices, PREML, PZ, W); // projection already applied
 
     // solve by linear least squares
     arma::vec _he_update(c+1);
@@ -365,7 +367,7 @@ arma::vec estHasemanElstonConstrained(const arma::mat& Z, const arma::mat& PREML
 
 
 arma::vec estHasemanElstonConstrainedML(const arma::mat& Z, const Rcpp::List& u_indices,
-                                        const arma::vec& ystar, arma::vec he_update, const int& Iters){
+                                        const arma::vec& ystar, arma::vec he_update, const int& Iters, const arma::mat& W){
     // use constrained HasemanElston regression to estimate variance components - using a NNLS estimator
     // vectorize everything
     // we will also estimate a "residual" variance parameter
@@ -384,7 +386,7 @@ arma::vec estHasemanElstonConstrainedML(const arma::mat& Z, const Rcpp::List& u_
     // sequentially vectorise ZZ^T - this automatically adds a vectorised identity matrix
     // for the "residual" variance
     arma::mat vecZ(nsq, c+1);
-    vecZ = vectoriseZML(Z, u_indices); // projection already applied
+    vecZ = vectoriseZML(Z, u_indices, W); // projection already applied
 
     // solve by linear least squares
     arma::vec _he_update(c+1);
@@ -398,7 +400,7 @@ arma::vec estHasemanElstonConstrainedGenetic(const arma::mat& Z, const arma::mat
                                              const arma::mat& PZ,
                                              const Rcpp::List& u_indices,
                                              const arma::vec& ystar, const arma::mat& Kin,
-                                             arma::vec he_update, const int& Iters){
+                                             arma::vec he_update, const int& Iters, const arma::mat& W){
     // use constrained HasemanElston regression to estimate variance components - using a NNLS estimator
     // vectorize everything
     // we will also estimate a "residual" variance parameter
@@ -418,7 +420,7 @@ arma::vec estHasemanElstonConstrainedGenetic(const arma::mat& Z, const arma::mat
 
     // sequentially vectorise ZZ^T - this automatically adds a vectorised identity matrix
     // for the "residual" variance
-    arma::mat vecZ = vectoriseZGenetic(Z, u_indices, PREML, PZ, Kin); // projection already applied
+    arma::mat vecZ = vectoriseZGenetic(Z, u_indices, PREML, PZ, Kin, W); // projection already applied
 
     arma::vec _he_update(c+1);
     _he_update = nnlsSolve(vecZ, Ybig, _he_update, Iters);
@@ -430,7 +432,7 @@ arma::vec estHasemanElstonConstrainedGenetic(const arma::mat& Z, const arma::mat
 arma::vec estHasemanElstonConstrainedGeneticML(const arma::mat& Z,
                                                const Rcpp::List& u_indices,
                                                const arma::vec& ystar, const arma::mat& Kin,
-                                               arma::vec he_update, const int& Iters){
+                                               arma::vec he_update, const int& Iters, const arma::mat& W){
     // use constrained HasemanElston regression to estimate variance components - using a NNLS estimator
     // vectorize everything
     // we will also estimate a "residual" variance parameter
@@ -448,7 +450,7 @@ arma::vec estHasemanElstonConstrainedGeneticML(const arma::mat& Z,
 
     // sequentially vectorise ZZ^T - this automatically adds a vectorised identity matrix
     // for the "residual" variance
-    arma::mat vecZ = vectoriseZGeneticML(Z, u_indices, Kin); // projection already applied
+    arma::mat vecZ = vectoriseZGeneticML(Z, u_indices, Kin, W); // projection already applied
 
     arma::vec _he_update(c+1);
     _he_update = nnlsSolve(vecZ, Ybig, _he_update, Iters);
@@ -458,126 +460,94 @@ arma::vec estHasemanElstonConstrainedGeneticML(const arma::mat& Z,
 
 
 arma::vec nnlsSolve(const arma::mat& vecZ, const arma::vec& Y, arma::vec nnls_update, const int& Iters){
-    // Lawson and Hanson algorithm for constrained NNLS
-    // initial params
-    // P is the passive set - i.e. the indices of the non-negative estimates
-    // R is the active set - the indices of the constrained estimates, i.e. those held at zero
-    // d = 0 is a solution vector
-    // w is a vector of the Langrangian multipliers
+    // Lawson and Hanson active set algorithm for min ||Y - vecZ * x|| subject to x >= 0,
+    // solved on the normal equations (vecZ has only c+1 columns but O(n^2) rows).
+    // The previous implementation put every coefficient in the passive set when started
+    // from x = 0, so its stopping rule held before the first iteration and it returned 0
+    // for all variance components. nnls_update and Iters are kept for interface stability;
+    // the solver always starts from x = 0.
+    const unsigned int m = vecZ.n_cols;
+    arma::mat ZtZ = vecZ.t() * vecZ;
+    arma::vec ZtY = vecZ.t() * Y;
+    double wtol = 1e-10 * std::max(1.0, arma::abs(ZtY).max());
 
-    // need to implement a check for infinite loop - have a max iters argument?
-    double constval = 0.0; // value at which to constrain values
-    double EPS = 1e-6;
-    unsigned int m = vecZ.n_cols;
-    arma::ivec P(m, arma::fill::ones); // the indices have to be set to negative values to be empty
+    arma::vec x(m, arma::fill::zeros);
+    std::vector<bool> passive(m, false);
+    arma::vec w = ZtY - ZtZ * x;
+    const int maxit = 30 * m + 30;
+    int outer = 0;
 
-    for(int i=0; i < m; i++){
-        if(nnls_update[i] < constval){
-            P[i] = -1;
-        }
-    }
-
-    // all indices need to be active if all are zero - i.e. the first iteration
-    // what happens if all estimates get regularized to exactly zero?
-    arma::ivec R(m, arma::fill::ones); // these are the indices of the active set
-
-    for(int i=0; i < m; i++){
-        if(nnls_update[i] >= constval){
-            R[i] = -1;
-        }
-    }
-
-    arma::dvec w(m);
-    w = vecZ.t() * (Y - vecZ*nnls_update); //Lagrangian multipliers
-
-    bool check_R;
-    bool check_wR;
-    bool check_wP;
-    bool check_conditions;
-    check_R = all(R < 0);
-    check_wR = all(w.elem(find(R > 0)) <= constval); // these should be 0 or negative
-    check_wP = all(abs(w.elem(find(P > 0)) - constval) < EPS); // these should be ~0
-    check_conditions = check_R || (check_wR && check_wP);
-
-    double max_w = 0.0;
-
-    while(!check_conditions){ // set a tolerance here to check for positive Langrangian
-        max_w = max(w.elem(find(R > 0))); // what if several are identical?
-        unsigned int max_j = 0;
-
-        // get the index of the maximal Langrangian multiplier
-        // need to find the maximum value in w^R, but the index needs to be from w
-        // turn this into a function?
-        for(int i=0; i < m; i++){
-            if(abs(w[i] - max_w) <= EPS){
-                max_j = i;
+    while(outer < maxit){
+        outer++;
+        // most positive gradient among the coefficients held at 0
+        int jmax = -1;
+        double wmax = wtol;
+        for(unsigned int j=0; j < m; j++){
+            if(!passive[j] && w[j] > wmax){
+                wmax = w[j];
+                jmax = j;
             }
         }
 
-        P[max_j] = -1 * P[max_j]; // this should reverse the sign
-        R[max_j] = -1 * R[max_j];
+        if(jmax < 0){
+            break; // KKT conditions hold
+        }
+        passive[jmax] = true;
 
-        // find the elements >= 0
-        arma::uvec select_P = find(P > 0);
-        arma::vec s_all(m);
-        s_all.fill(constval);
-        s_all.elem(select_P) = arma::solve(vecZ.cols(select_P), Y, arma::solve_opts::fast); // is this faster?
+        int inner = 0;
+        while(inner < maxit){
+            inner++;
+            std::vector<arma::uword> pidx;
+            for(unsigned int j=0; j < m; j++){
+                if(passive[j]) pidx.push_back(j);
+            }
+            if(pidx.empty()){
+                break;
+            }
 
-        double min_sp = s_all.elem(select_P).min();
-        double alpha = 1.0; // the step size
+            arma::uvec P(pidx);
+            arma::vec s(m, arma::fill::zeros);
+            arma::vec sP;
+            bool ok = arma::solve(sP, ZtZ.submat(P, P), ZtY.elem(P), arma::solve_opts::no_approx);
+            if(!ok){
+                sP = arma::pinv(ZtZ.submat(P, P)) * ZtY.elem(P);
+            }
+            s.elem(P) = sP;
 
-        while(min_sp < 0){
-            // recompute selection of P element restricted to negative estimates in S
-            arma::uvec select_sP = find(P > 0 && s_all < 0);
-            arma::vec diffVec(select_sP.size());
+            if(all(sP > 0)){
+                x = s;
+                break;
+            }
 
-            // zero divisions create problems here
-            // need a check for inf, -inf and nan
-            diffVec = nnls_update.elem(select_sP)/(nnls_update.elem(select_sP) - s_all.elem(select_sP));
-            alpha = diffVec.min();
-
-            // update estimates
-            nnls_update = nnls_update + (alpha * (s_all - nnls_update));
-
-            // switch any zeros to P and negatives to R
-            arma::uvec _isswitch(m, arma::fill::ones);
-
-            for(int i=0; i < m; i++){
-                if(nnls_update[i] <= constval){
-                    _isswitch[i] = 0;
+            // step towards s until the first passive coefficient reaches 0
+            double alpha = 1.0;
+            for(unsigned int k=0; k < P.n_elem; k++){
+                arma::uword j = P[k];
+                if(s[j] <= 0){
+                    double denom = x[j] - s[j];
+                    double aj = denom > 0 ? x[j]/denom : 0.0;
+                    alpha = std::min(alpha, aj);
                 }
             }
+            x = x + alpha * (s - x);
 
-            arma::uvec switch_j = find(_isswitch == 0);
-
-            P.elem(switch_j) = -1 * P.elem(switch_j);
-            R.elem(switch_j) = -1 * R.elem(switch_j);
-            select_P = find(P > 0);
-
-            // update the elements of S
-            s_all.fill(constval);
-            s_all.elem(select_P) = arma::solve(vecZ.cols(select_P), Y, arma::solve_opts::fast);
-            // select_P needs to be non-empty
-            // if P is empty then we don't have any non-negative elements.
-            // if select_P is empty then end
-
-            if(select_P.n_rows == 0){
-                min_sp = constval;
-            } else{
-                min_sp = s_all.elem(select_P).min();
+            for(unsigned int k=0; k < P.n_elem; k++){
+                arma::uword j = P[k];
+                if(x[j] <= 0 || (s[j] <= 0 && std::abs(x[j]) < 1e-14)){
+                    x[j] = 0.0;
+                    passive[j] = false;
+                }
             }
         }
 
-        nnls_update = s_all;
-        w = vecZ.t() * (Y - vecZ * nnls_update);
-        check_R = all(R < 0);
-        check_wR = all(w.elem(find(R > 0)) <= constval); // these should be 0 or negative
-        check_wP = all(abs(abs(w.elem(find(P > 0))) - constval) < EPS); // these should be ~0
-        check_conditions = check_R || (check_wR && check_wP);
+        if(!passive[jmax] && x[jmax] == 0.0){
+            break; // numerically degenerate: the entering coefficient cannot move off 0
+        }
+
+        w = ZtY - ZtZ * x;
     }
 
-    // at convergence w^R < 0 and w^P = 0
-    return nnls_update;
+    return x;
 }
 
 
@@ -609,7 +579,7 @@ arma::vec fastNnlsSolve(const arma::mat& vecZ, const arma::vec& Y){
 
 
 arma::mat vectoriseZ(const arma::mat& Z, const Rcpp::List& u_indices, const arma::mat& P,
-                     const arma::mat& PZ){
+                     const arma::mat& PZ, const arma::mat& W){
     // sequentially vectorise the columns ZZ^T that map to each random effect
     // pre- and post- multiply by the REML projection matrix
     // make use of pre-computed PZ
@@ -623,8 +593,9 @@ arma::mat vectoriseZ(const arma::mat& Z, const Rcpp::List& u_indices, const arma
     // do we need an intercept term?
 
     arma::mat vecMat(nsq, c+1);
-    arma::mat bigI = arma::eye(arma::size(P));
-    vecMat.col(0) = bigI(lower_indices); // vector of 1s for the intercept?
+    // residual term of the pseudo-likelihood model: E[P y* y*^T P] = sum_k sigma_k P Z_k Z_k^T P + P W P
+    arma::mat PWP = P * W * P.t();
+    vecMat.col(0) = PWP(lower_indices);
 
     for(int i=0; i < c; i++){
         // extract the elements of u_indices
@@ -640,7 +611,7 @@ arma::mat vectoriseZ(const arma::mat& Z, const Rcpp::List& u_indices, const arma
 }
 
 
-arma::mat vectoriseZML(const arma::mat& Z, const Rcpp::List& u_indices){
+arma::mat vectoriseZML(const arma::mat& Z, const Rcpp::List& u_indices, const arma::mat& W){
     // sequentially vectorise the columns ZZ^T that map to each random effect
     // pre- and post- multiply by the REML projection matrix
     int c = u_indices.size();
@@ -652,8 +623,8 @@ arma::mat vectoriseZML(const arma::mat& Z, const Rcpp::List& u_indices){
     arma::mat vecMat(nsq, c+1);
     // arma::mat vecMat(nsq, c);
     // vecMat.col(0) = arma::ones(nsq); // vector of 1s for the intercept?
-    arma::mat bigI = arma::eye(arma::size(n , n));
-    vecMat.col(0) = bigI(lower_indices); // vector of 1s for the intercept?
+    // residual term of the pseudo-likelihood model: E[r r^T] = sum_k sigma_k Z_k Z_k^T + W, r = y* - X*beta
+    vecMat.col(0) = W(lower_indices);
 
     for(int i=0; i < c; i++){
         // extract the elements of u_indices
@@ -672,7 +643,7 @@ arma::mat vectoriseZML(const arma::mat& Z, const Rcpp::List& u_indices){
 
 arma::mat vectoriseZGenetic(const arma::mat& Z, const Rcpp::List& u_indices,
                             const arma::mat& P, const arma::mat& PZ,
-                            const arma::mat& Kin){
+                            const arma::mat& Kin, const arma::mat& W){
     // sequentially vectorise the columns ZZ^T that map to each random effect
     // pre- and post- multiply by the REML projection matrix
     // this needs to use PZ
@@ -686,8 +657,9 @@ arma::mat vectoriseZGenetic(const arma::mat& Z, const Rcpp::List& u_indices,
     arma::mat vecMat(nsq, c+1);
     // arma::mat vecMat(nsq, c);
     // vecMat.col(0) = arma::ones(nsq); // vector of 1s for the intercept?
-    arma::mat bigI = arma::eye(arma::size(P));
-    vecMat.col(0) = bigI(lower_indices); // vector of 1s for the intercept?
+    // residual term of the pseudo-likelihood model: E[P y* y*^T P] = sum_k sigma_k P Z_k Z_k^T P + P W P
+    arma::mat PWP = P * W * P.t();
+    vecMat.col(0) = PWP(lower_indices);
 
     for(int i=0; i < c; i++){
         // extract the elements of u_indices
@@ -718,7 +690,7 @@ arma::mat vectoriseZGenetic(const arma::mat& Z, const Rcpp::List& u_indices,
 }
 
 arma::mat vectoriseZGeneticML(const arma::mat& Z, const Rcpp::List& u_indices,
-                              const arma::mat& Kin){
+                              const arma::mat& Kin, const arma::mat& W){
     // sequentially vectorise the columns ZZ^T that map to each random effect
     // pre- and post- multiply by the REML projection matrix
     // this needs to use PZ
@@ -732,8 +704,8 @@ arma::mat vectoriseZGeneticML(const arma::mat& Z, const Rcpp::List& u_indices,
     arma::mat vecMat(nsq, c+1);
     // arma::mat vecMat(nsq, c);
     // vecMat.col(0) = arma::ones(nsq); // vector of 1s for the intercept?
-    arma::mat bigI = arma::eye(arma::size(Kin));
-    vecMat.col(0) = bigI(lower_indices); // vector of 1s for the intercept?
+    // residual term of the pseudo-likelihood model: E[r r^T] = sum_k sigma_k Z_k Z_k^T + W, r = y* - X*beta
+    vecMat.col(0) = W(lower_indices);
 
     for(int i=0; i < c; i++){
         // extract the elements of u_indices
@@ -875,7 +847,10 @@ double nbLogLik(const arma::vec& mu, double phi, const arma::vec& y){
     muphi = mu/(mu + phi);
 
     // element wise multiplication of y and other equation elements
-    logli_indiv = y % arma::log(mu/(mu + phi)) + (phi * (1 - (mu/(mu+phi)))) + (arma::lgamma(y+1) - std::lgamma(phi));
+    // NB log-likelihood with mean mu and size phi (Var = mu + mu^2/phi)
+    // log f(y) = lgamma(y + phi) - lgamma(phi) - lgamma(y + 1) + y*log(mu/(mu + phi)) + phi*log(phi/(mu + phi))
+    logli_indiv = arma::lgamma(y + phi) - std::lgamma(phi) - arma::lgamma(y + 1) +
+        y % arma::log(muphi) + phi * arma::log(phi/(mu + phi));
 
     logli = arma::sum(logli_indiv);
     return logli;
