@@ -441,3 +441,19 @@ test_that("testNhoods matches the kinship matrix to the samples by name", {
         expect_equal(reordered, ref, tolerance=1e-4)
     }
 })
+
+##### ------- repeated fits ------- #####
+test_that("Repeated fits of the same data are identical", {
+    # steps of invertPseudoVar that depend on each other were run in parallel: only builds with OpenMP can fail this
+    set.seed(8008)
+    d <- simBatchNB()
+    s <- simSibNB()
+    fitBatch <- function(i) suppressWarnings(
+        fitGLMM(X=d$X, Z=d$Z, y=d$y, offsets=d$offsets, random.levels=d$random.levels, REML=TRUE,
+                glmm.control=ctrl, dispersion=10, solver="Fisher"))[c("FE", "SE", "Sigma", "Dispersion", "Iters")]
+    fitKin <- function(i) suppressWarnings(
+        fitGLMM(X=s$X, Z=s$Z, y=s$y, offsets=rep(0, length(s$y)), Kin=s$K, geno.only=TRUE, random.levels=s$random.levels,
+                REML=TRUE, glmm.control=ctrl, dispersion=10, solver="Fisher"))[c("FE", "SE", "Sigma", "Dispersion", "Iters")]
+    expect_length(unique(lapply(seq_len(20), fitBatch)), 1)
+    expect_length(unique(lapply(seq_len(5), fitKin)), 1)
+})

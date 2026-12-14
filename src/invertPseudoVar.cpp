@@ -1,7 +1,4 @@
 #include<RcppArmadillo.h>
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 // [[Rcpp::depends(RcppArmadillo)]]
 #include "invertPseudoVar.h"
 using namespace Rcpp;
@@ -15,19 +12,10 @@ arma::mat invertPseudoVar(const arma::mat& A, const arma::mat& B, const arma::ma
     arma::mat mid(c, c);
     arma::mat ZB(n, c);
 
-    // test some openmp parallelisation - saves ~2s on n=1000 with ~50 threads
-    #pragma omp parallel sections
-    {
-        #pragma omp section
-        {
-            ZB = Z * B;
-        }
-
-        #pragma omp section
-        {
-            mid = arma::eye<arma::mat>(c, c) + ZtA * ZB;
-        }
-    }
+    // these must run in order: mid needs the completed ZB. They were in separate omp parallel
+    // sections, which was a data race and gave results that were not reproducible
+    ZB = Z * B;
+    mid = arma::eye<arma::mat>(c, c) + ZtA * ZB;
 
     double _rcond = arma::rcond(mid);
     if (_rcond < 1e-12) {
