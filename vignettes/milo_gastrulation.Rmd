@@ -120,6 +120,8 @@ As well as $d$ and $k$, for sampling we need to define a few additional paramete
 - `refined`: indicates whether you want to use the sampling refinement algorithm, or just pick cells at random. The default and recommended way to go is to use refinement. The only situation in which you might consider using `random` instead, is if you have batch corrected your data with a graph based correction algorithm, such as [BBKNN](https://github.com/Teichlab/bbknn), but the results of DA testing will be suboptimal.
 
 ```{r}
+# the index cells are sampled at random, so set a seed to get the same nhoods and nhood groups each time
+set.seed(42)
 embryo_milo <- makeNhoods(embryo_milo, prop = 0.1, k = 30, d=30, refined = TRUE, reduced_dims = "pca.corrected")
 ```
 
@@ -319,12 +321,12 @@ We can easily check how changing the grouping parameters changes the groups we o
 
 ```{r, dev="jpeg"}
 # code not run - uncomment to run.
-# plotDAbeeswarm(groupNhoods(embryo_milo, da_results, max.lfc.delta = 5, overlap=1) , group.by = "NhoodGroup") + ggtitle("overlap=5")
-# plotDAbeeswarm(groupNhoods(embryo_milo, da_results, max.lfc.delta = 5, overlap=5)   , group.by = "NhoodGroup") + ggtitle("overlap=10")
-# plotDAbeeswarm(groupNhoods(embryo_milo, da_results, max.lfc.delta = 5, overlap=10)   , group.by = "NhoodGroup") + ggtitle("overlap=20")
+# plotDAbeeswarm(groupNhoods(embryo_milo, da_results, max.lfc.delta = 5, overlap=1) , group.by = "NhoodGroup") + ggtitle("overlap=1")
+# plotDAbeeswarm(groupNhoods(embryo_milo, da_results, max.lfc.delta = 5, overlap=5)   , group.by = "NhoodGroup") + ggtitle("overlap=5")
+# plotDAbeeswarm(groupNhoods(embryo_milo, da_results, max.lfc.delta = 5, overlap=10)   , group.by = "NhoodGroup") + ggtitle("overlap=10")
 ```
 
-In these examples we settle for `overlap=5` and `max.lfc.delta=5`, as we need at least 2 neighbourhoods assigned to each group.
+In these examples we settle for `overlap=1` and `max.lfc.delta=10`, as we need at least 2 neighbourhoods assigned to each group.
 
 ```{r, dev="jpeg"}
 set.seed(42)
@@ -378,7 +380,7 @@ colnames(gr5_markers) <- c("logFC", "adj.P.Val")
 head(gr5_markers[order(gr5_markers$adj.P.Val), ])
 ```
 
-If you already know you are interested only in the markers for group 2, you might want to test just 8-VS-all using the `subset.groups` parameter:
+If you already know you are interested only in the markers for group 5, you might want to test just 5-VS-all using the `subset.groups` parameter:
 
 ```{r}
 nhood_markers <- findNhoodGroupMarkers(embryo_milo, da_results, subset.row = hvgs, 
@@ -405,12 +407,12 @@ or you might use `subset.nhoods` to exclude singleton neighbourhoods, or to subs
 
 ## Visualize detected markers
 
-Lets select marker genes for group 10 at FDR 1% and log-fold-Change > 1.
+Lets select marker genes for group 5 at FDR 1% and log-fold-Change > 0.
 
 ```{r, dev="jpeg"}
 ggplot(nhood_markers, aes(logFC_5, -log10(adj.P.Val_5 ))) + 
   geom_point(alpha=0.5, size=0.5) +
-  geom_hline(yintercept = 3)
+  geom_hline(yintercept = -log10(0.01))
 
 markers <- nhood_markers$GeneID[nhood_markers$adj.P.Val_5 < 0.01 & nhood_markers$logFC_5 > 0]
 ```
@@ -419,10 +421,15 @@ We can visualize the expression in neighbourhoods using `plotNhoodExpressionGrou
 
 ```{r, fig.width=12, fig.height=7, dev="jpeg"}
 set.seed(42)
-plotNhoodExpressionGroups(embryo_milo, da_results, features=intersect(rownames(embryo_milo), markers[1:10]),
-                          subset.nhoods = da_results$NhoodGroup %in% c('6','5'), 
-                          scale=TRUE,
-                          grid.space = "fixed")
+plot.markers <- intersect(rownames(embryo_milo), head(markers, 10))
+
+# there is nothing to plot if no genes pass the thresholds
+if(length(plot.markers)){
+    plotNhoodExpressionGroups(embryo_milo, da_results, features=plot.markers,
+                              subset.nhoods = da_results$NhoodGroup %in% c('6','5'), 
+                              scale=TRUE,
+                              grid.space = "fixed")
+}
 ```
 
 ## DGE testing *within* a group

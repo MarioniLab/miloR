@@ -23,7 +23,10 @@ fitGeneticPLGlmm(
   REML,
   maxit,
   solver,
-  vardist
+  vardist,
+  est_disp,
+  disp_min,
+  disp_max
 )
 }
 \arguments{
@@ -35,7 +38,9 @@ observations}
 
 \item{K}{mat - sparse matrix that defines the known covariance patterns between
 individual observations. For example, a kinship matrix will then adjust for the
-known/estimated genetic relationships between observations.}
+known/estimated genetic relationships between observations.
+The columns of \emph{Z} for the last random effect must hold a factor L of K with
+LL^T = K (fitGLMM uses the Cholesky factor), so that this random effect has covariance sigma * K.}
 
 \item{muvec}{vec vector of estimated phenotype means}
 
@@ -70,6 +75,13 @@ levels}
 \item{solver}{string which solver to use - either HE (Haseman-Elston regression) or Fisher scoring}
 
 \item{vardist}{string which variance form to use NB = negative binomial, P=Poisson [not yet implemented]/}
+
+\item{est_disp}{bool - estimate the NB size with the variance components (REML, or ML if REML is false),
+starting from curr_disp; if false the NB size is held at curr_disp}
+
+\item{disp_min}{double lower bound for the NB size when est_disp is true}
+
+\item{disp_max}{double upper bound for the NB size when est_disp is true}
 }
 \value{
 A \code{list} containing the following elements (note: return types are dictated by Rcpp, so the R

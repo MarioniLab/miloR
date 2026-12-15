@@ -25,6 +25,8 @@ using namespace Rcpp;
 //' @param K mat - sparse matrix that defines the known covariance patterns between
 //' individual observations. For example, a kinship matrix will then adjust for the
 //' known/estimated genetic relationships between observations.
+//' The columns of \emph{Z} for the last random effect must hold a factor L of K with
+//' LL^T = K (fitGLMM uses the Cholesky factor), so that this random effect has covariance sigma * K.
 //' @param muvec vec vector of estimated phenotype means
 //' @param offsets vec vector of model offsets
 //' @param curr_theta vec vector of initial parameter estimates
@@ -43,6 +45,10 @@ using namespace Rcpp;
 //' @param maxit int maximum number of iterations if theta_conv is FALSE
 //' @param solver string which solver to use - either HE (Haseman-Elston regression) or Fisher scoring
 //' @param vardist string which variance form to use NB = negative binomial, P=Poisson [not yet implemented]/
+//' @param est_disp bool - estimate the NB size with the variance components (REML, or ML if REML is false),
+//' starting from curr_disp; if false the NB size is held at curr_disp
+//' @param disp_min double lower bound for the NB size when est_disp is true
+//' @param disp_max double upper bound for the NB size when est_disp is true
 //'
 //' @details Fit a NB-GLMM to the counts provided in \emph{y}. The model uses an iterative approach that
 //' switches between the joint fixed and random effect parameter inference, and the variance component
@@ -96,7 +102,8 @@ List fitGeneticPLGlmm(const arma::mat& Z, const arma::mat& X, const arma::mat& K
                       double theta_conv,
                       const List& rlevels, double curr_disp, const bool& REML, const int& maxit,
                       std::string solver,
-                      std::string vardist){
+                      std::string vardist,
+                      const bool& est_disp, const double& disp_min, const double& disp_max){
 
     // no guarantee that Pi exists before C++ 20(?!?!?!)
     constexpr double pi = 3.14159265358979323846;
@@ -111,8 +118,6 @@ List fitGeneticPLGlmm(const arma::mat& Z, const arma::mat& X, const arma::mat& K
     bool meet_cond = false;
     double constval = 1e-8; // value at which to constrain values
     double _intercept = constval; // intercept for HE regression
-    double delta_up = 2.0 * curr_disp;
-    double delta_lo = 1e-2;
     double update_disp = 0.0;
     double disp_diff = 0.0;
 
@@ -176,46 +181,32 @@ List fitGeneticPLGlmm(const arma::mat& Z, const arma::mat& X, const arma::mat& K
         u_ix[px] = m + px;
     }
 
-    // we only need to invert the Kinship once
-    unsigned long _kn = K.n_cols;
-    arma::mat Kinv(_kn, _kn);
-
-    // check this isn't singular first - it could be due to a block structure
-    double _rcond = arma::rcond(K);
-    bool is_singular;
-    is_singular = _rcond < 1e-9;
-
-    // check for singular condition
-    if(is_singular){
-        // first try to invert the top block which should be N/2 x N/2
-        Rcpp::warning("Kinship is singular - attempting broad cast inverse");
-        double nhalfloat = (double)n/2;
-        unsigned int nhalf = nhalfloat;
-        Kinv = broadcastInverseMatrix(K, nhalf);
-    } else{
-        Kinv = arma::inv(K); // this could be very slow
-    }
-
     bool converged = false;
-    bool _phi_est = true; // control if we re-estimate phi or not
 
-    // initial optimisation of dispersion
-    // switch this to a golden-section search?
-    update_disp = phiGoldenSearch(curr_disp, delta_lo, delta_up, c,
-                                  muvec, G_inv, pi,
-                                  curr_u, curr_sigma, y);
-    disp_diff = abs(curr_disp - update_disp);
-    // curr_disp = update_disp;
-    // make the upper and lower bounds based on the current value,
-    // but 0 < lo < up < 1.0
-    delta_lo = std::max(1e-2, update_disp - (update_disp*0.5));
-    delta_up = std::max(1e-2, update_disp);
+    // NB size phi: held at curr_disp, or estimated with the variance components as tau = 1/phi
+    // (see aiPhiSigma and estHasemanElstonPhi). The conditional NB likelihood search used previously
+    // let phi absorb the random effect variance.
+    if(est_disp){
+        curr_disp = std::min(std::max(curr_disp, disp_min), disp_max);
+    }
+    update_disp = curr_disp;
+    arma::vec par_lower(c+1);
+    arma::vec par_upper(c+1);
+    par_lower.fill(constval);
+    par_upper.fill(arma::datum::inf);
+    par_lower[0] = 1.0/disp_max;
+    par_upper[0] = 1.0/disp_min;
+    double par_diff = 0.0; // largest unrelaxed change in (tau, sigma)
+    double relax = 1.0;
+    arma::vec prev_step(c+1, arma::fill::zeros);
 
     while(!meet_cond){
         curr_disp = update_disp;
         D.diag() = muvec; // data space
         Dinv = D.i();
         y_star = computeYStar(X, curr_beta, Z, Dinv, curr_u, y, offsets); // data space
+        // ML HE regressions need y* with the fixed effects removed (REML uses P * y*)
+        arma::vec y_resid = y_star - (X * curr_beta);
 
         Vmu = computeVmu(muvec, curr_disp, vardist);
         W = computeW(curr_disp, Dinv, vardist);
@@ -238,24 +229,80 @@ List fitGeneticPLGlmm(const arma::mat& Z, const arma::mat& X, const arma::mat& K
         // pre-compute matrics: P*Z
         arma::mat PZ = P * Z;
 
-        // pre-compute P*Z(j) * Z(j)^T
-        precomp_list = computePZList_G(u_indices, PZ, P, Z, solver, K);
+        // pre-compute P*Z(j) * Z(j)^T - the joint dispersion updates don't use it, so it is left until the end
+        if(!est_disp){
+            precomp_list = computePZList_G(u_indices, PZ, P, Z, solver, K);
+        }
 
         // choose between HE regression and Fisher scoring for variance components
         // sigma_update is always 1 element longer than the others with HE, but we need to keep track of this
-        if(solver == "HE"){
+        if(est_disp){
+            // joint update of tau = 1/phi and the variance components
+            arma::vec curr_par(c+1);
+            curr_par[0] = 1.0/curr_disp;
+            curr_par.tail(c) = curr_sigma;
+            arma::vec par_update(c+1);
+            const arma::mat PREML = REML ? P : computePREML(V_star_inv, X);
+
+            if(iters == 0){
+                checkAliasedRE(Z, u_indices, PREML, V_star_inv);
+            }
+
+            if(solver == "Fisher"){
+                arma::mat AI(c+1, c+1);
+                if(REML){
+                    par_update = aiPhiSigma(Z, u_indices, PREML, PREML, y_star, curr_par, par_lower, par_upper, AI);
+                } else{
+                    par_update = aiPhiSigma(Z, u_indices, PREML, V_star_inv, y_star,
+                                            curr_par, par_lower, par_upper, AI);
+                }
+                information_sigma = AI.submat(1, 1, c, c);
+            } else{
+                const arma::vec& he_y = REML ? y_star : y_resid;
+                par_update = estHasemanElstonPhi(Z, u_indices, P, PZ, he_y, Dinv, solver == "HE-NNLS");
+                if(any(par_update < 0.0)){
+                    // the constrained solution, not the truncated unconstrained one
+                    par_update = estHasemanElstonPhi(Z, u_indices, P, PZ, he_y, Dinv, true);
+                }
+                par_update = arma::min(arma::max(par_update, par_lower), par_upper);
+            }
+
+            // The updates can alternate around the solution, because the working response is recomputed
+            // from each one; Aitken relaxation sets the step length from successive steps. Convergence
+            // is assessed on the full, unrelaxed step.
+            arma::vec par_step = par_update - curr_par;
+            par_diff = arma::max(arma::abs(par_step));
+            if(iters > 0){
+                arma::vec dstep = par_step - prev_step;
+                double denom = arma::dot(dstep, dstep);
+                if(denom > 0){
+                    relax = std::min(std::max(-relax * arma::dot(prev_step, dstep)/denom, 0.1), 1.0);
+                }
+            }
+            prev_step = par_step;
+            par_update = curr_par + (relax * par_step);
+
+            update_disp = 1.0/par_update[0];
+            disp_diff = std::abs(curr_disp - update_disp);
+            sigma_update = par_update.tail(c);
+        } else if(solver == "HE"){
             // try Haseman-Elston regression instead of Fisher scoring
-            sigma_update = estHasemanElstonGenetic(Z, P, PZ, u_indices, y_star, K);
+            if(REML){
+                sigma_update = estHasemanElstonGenetic(Z, P, PZ, u_indices, y_star, K, W);
+            } else{
+                // P = I here, so remove the fixed effects from y* explicitly
+                sigma_update = estHasemanElstonGenetic(Z, P, PZ, u_indices, y_resid, K, W);
+            }
         } else if (solver == "HE-NNLS"){
             // for the first iteration use the current non-zero estimate
             arma::dvec _curr_sigma(c+1, arma::fill::zeros);
 
             if(REML){
-                _sigma_update = estHasemanElstonConstrainedGenetic(Z, P, PZ, u_indices, y_star, K, _curr_sigma, iters);
+                _sigma_update = estHasemanElstonConstrainedGenetic(Z, P, PZ, u_indices, y_star, K, _curr_sigma, iters, W);
                 _intercept = _sigma_update[0];
                 sigma_update = _sigma_update.tail(c);
             } else{
-                _sigma_update = estHasemanElstonConstrainedGeneticML(Z, u_indices, y_star, K, _curr_sigma, iters);
+                _sigma_update = estHasemanElstonConstrainedGeneticML(Z, u_indices, y_resid, K, _curr_sigma, iters, W);
                 _intercept = _sigma_update[0];
                 sigma_update = _sigma_update.tail(c);
             }
@@ -296,11 +343,11 @@ List fitGeneticPLGlmm(const arma::mat& Z, const arma::mat& X, const arma::mat& K
             arma::dvec _curr_sigma(c+1, arma::fill::zeros);
 
             if(REML){
-                _sigma_update = estHasemanElstonConstrainedGenetic(Z, P, PZ, u_indices, y_star, K, _curr_sigma, iters);
+                _sigma_update = estHasemanElstonConstrainedGenetic(Z, P, PZ, u_indices, y_star, K, _curr_sigma, iters, W);
                 _intercept = _sigma_update[0];
                 sigma_update = _sigma_update.tail(c);
             } else{
-                _sigma_update = estHasemanElstonConstrainedGeneticML(Z, u_indices, y_star, K, _curr_sigma, iters);
+                _sigma_update = estHasemanElstonConstrainedGeneticML(Z, u_indices, y_resid, K, _curr_sigma, iters, W);
                 _intercept = _sigma_update[0];
                 sigma_update = _sigma_update.tail(c);
             }
@@ -319,26 +366,12 @@ List fitGeneticPLGlmm(const arma::mat& Z, const arma::mat& X, const arma::mat& K
 
         // update sigma, G, and G_inv
         curr_sigma = sigma_update;
-        curr_G = initialiseG_G(u_indices, curr_sigma, K);
-        G_inv = invGmat_G(u_indices, curr_sigma, Kinv);
-
-        // Update the dispersion with the new variances
-        // only update if diff is > 1e-2
-        if(disp_diff > 1e-2){
-            update_disp = phiGoldenSearch(curr_disp, delta_lo, delta_up, c,
-                                          muvec, G_inv, pi,
-                                          curr_u, curr_sigma, y);
-
-            disp_diff = abs(curr_disp - update_disp);
-            // curr_disp = update_disp;
-            // make the upper and lower bounds based on the current value,
-            // but 0 < lo < up < ??
-            delta_lo = std::max(1e-2, update_disp - (update_disp*0.5));
-            delta_up = std::max(1e-2, update_disp);
-        }
-
-        // update_disp = phiMME(y_star, curr_sigma);
-        disp_diff = abs(curr_disp - update_disp);
+        // The columns of Z for the last (genetic) component are already L, with LL^T = K
+        // (see fitGLMM), so Var(Zu) = sigma_g * K requires u ~ N(0, sigma_g * I). Using
+        // G = sigma_g * K here, as before, gave Var(Zu) = sigma_g * L K L^T, which disagreed
+        // with the variance component estimators that use ZZ^T = K.
+        curr_G = initialiseG(u_indices, curr_sigma);
+        G_inv = invGmat(u_indices, curr_sigma);
 
         // Next, solve pseudo-likelihood GLMM equations to compute solutions for beta and u
         // compute the coefficient matrix
@@ -384,7 +417,7 @@ List fitGeneticPLGlmm(const arma::mat& Z, const arma::mat& X, const arma::mat& K
         _thconv = all(theta_diff < theta_conv);
 
         bool _siconv = false;
-        _siconv = all(sigma_diff < theta_conv);
+        _siconv = all(sigma_diff < theta_conv) && (par_diff < theta_conv);
 
         bool _ithit = false;
         _ithit = iters > maxit;
@@ -413,7 +446,11 @@ List fitGeneticPLGlmm(const arma::mat& Z, const arma::mat& X, const arma::mat& K
     arma::vec tscores(computeTScore(curr_beta, se));
 
     // VP_partial is empty for HE/HE-NNLS so needs to be populated
-    if(solver != "Fisher"){
+    if(est_disp){
+        arma::mat PZ = P * Z;
+        precomp_list = computePZList_G(u_indices, PZ, P, Z, solver, K);
+    }
+    if(solver != "Fisher" || est_disp){
         VP_partial = precomp_list["PZZt"];
     }
 

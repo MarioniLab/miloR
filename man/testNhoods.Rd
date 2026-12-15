@@ -19,7 +19,9 @@ refers to}
 \item{kinship}{(optional) An n X n \code{matrix} containing pair-wise relationships between
 observations, such as expected relationships or computed from SNPs/SNVs/other genetic variants.
 Row names and column names should correspond to the column names of \code{nhoods(x)} and rownames
-of \code{design.df}.}
+of \code{design.df}, in the same order as \code{design.df}; it is an error if they do not. If \code{kinship} has no
+names it is assumed to be in the same order, with a warning. Small negative eigenvalues, which are common in GRMs,
+are set to 0 with a message - see \code{\link{fitGLMM}}.}
 
 \item{min.mean}{A scalar used to threshold neighbourhoods on the minimum
 average cell counts across samples.}

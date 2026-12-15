@@ -8,10 +8,15 @@ using namespace Rcpp;
 
 arma::vec computeYStar(arma::mat X, arma::vec curr_beta, arma::mat Z, arma::mat Dinv, arma::vec curr_u, arma::vec y,
                        arma::vec offsets){
-    // compute pseudovariable
+    // compute the working (pseudo) variable on the model scale.
+    // The offsets enter the linear predictor, and therefore mu, but they are known
+    // and not estimated, so they must be excluded from y*: the mixed model equations
+    // fit X*beta + Z*u to y*, and mu is then recomputed as exp(offsets + X*beta + Z*u).
+    // Including the offsets in y* as well counted them twice.
     int n = X.n_rows;
     arma::vec ystar(n);
-    ystar = (offsets + (X * curr_beta) + (Z * curr_u)) + Dinv * (y - exp(offsets + (X * curr_beta) + (Z * curr_u)));
+    arma::vec eta_noff = (X * curr_beta) + (Z * curr_u);
+    ystar = eta_noff + Dinv * (y - exp(offsets + eta_noff));
     return ystar;
 }
 

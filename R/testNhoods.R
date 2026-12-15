@@ -14,7 +14,9 @@
 #' @param kinship (optional) An n X n \code{matrix} containing pair-wise relationships between
 #' observations, such as expected relationships or computed from SNPs/SNVs/other genetic variants.
 #' Row names and column names should correspond to the column names of \code{nhoods(x)} and rownames
-#' of \code{design.df}.
+#' of \code{design.df}, in the same order as \code{design.df}; it is an error if they do not. If \code{kinship} has no
+#' names it is assumed to be in the same order, with a warning. Small negative eigenvalues, which are common in GRMs,
+#' are set to 0 with a message - see \code{\link{fitGLMM}}.
 #' @param min.mean A scalar used to threshold neighbourhoods on the minimum
 #' average cell counts across samples.
 #' @param model.contrasts A string vector that defines the contrasts used to perform
@@ -177,6 +179,14 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
         stop("intercept.type: ", intercept.type, " not recognised, must be either 'fixed' or 'random'")
     }
 
+    # the default is both values - use the first
+    intercept.type <- intercept.type[1]
+    if(!is.null(kinship) & intercept.type == "random"){
+        # genetic models must have a fixed intercept
+        message("Setting intercept.type='fixed' as a kinship matrix is used")
+        intercept.type <- "fixed"
+    }
+
     if(is(design, "formula")){
         # parse to find random and fixed effects - need to double check the formula is valid
         parse <- unlist(strsplit(gsub(design, pattern="~", replacement=""), split= "+", fixed=TRUE))
@@ -193,12 +203,14 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
             message("Random effects found")
 
             is.lmm <- TRUE
-            if(find_re | is.null(kinship)){
-                # make model matrices for fixed and random effects
-                if(length(intercept.type) > 1){
-                    intercept.type <- intercept.type[1]
-                }
+            if(!is.null(kinship)){
+                kinship <- .matchKinship(kinship, rownames(design.df))
+                # adjust once here, if needed, rather than for every nhood
+                kinship <- kinshipRoot(kinship)$K
+            }
 
+            if(find_re){
+                # make model matrices for fixed and random effects
                 if(intercept.type == "random"){
                     rand.int <- TRUE
                 } else{
@@ -207,15 +219,7 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
 
                 z.model <- .parse_formula(design, design.df, vtype="re", add.int=rand.int)
                 rownames(z.model) <- rownames(design.df)
-            } else if(find_re & !is.null(kinship)){
-                if(!all(rownames(kinship) == rownames(design.df))){
-                    stop("Genotype rownames do not match design.df rownames")
-                }
-
-                # genetic model MUST have fixed intercept
-                z.model <- .parse_formula(design, design.df, vtype="re", add.int=FALSE)
-                rownames(z.model) <- rownames(design.df)
-            } else if(!find_re & !is.null(kinship)){
+            } else{
                 z.model <- diag(nrow(kinship))
                 colnames(z.model) <- paste0("Genetic", seq_len(nrow(kinship)))
                 rownames(z.model) <- rownames(design.df)
@@ -417,6 +421,10 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
         x.model <- x.model[colnames(nhoodCounts(x)[keep.nh, keep.samps]), ]
         if(is.lmm){
             z.model <- z.model[colnames(nhoodCounts(x)[keep.nh, keep.samps]), , drop = FALSE]
+            if(!is.null(kinship)){
+                # kinship is in the order of design.df until here
+                kinship <- kinship[rownames(x.model), rownames(x.model), drop = FALSE]
+            }
         }
     }
 
@@ -473,8 +481,10 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
         # re-scale these to allow for non-zero variances
         dispersion <- dge$tagwise.dispersion
 
-        # I think these need to be logged
-        offsets <- log(dge$samples$norm.factors)
+        # log effective library sizes, as used by edgeR for the GLM path:
+        # log(lib.size * norm.factors). Using log(norm.factors) alone left the
+        # library size (cells per sample) out of the GLMM.
+        offsets <- log(dge$samples$lib.size * dge$samples$norm.factors)
 
         # if glmm.solver isn't set but is running GLMM
         if(is.null(glmm.solver) & isTRUE(is.lmm)){
@@ -596,7 +606,13 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
         if(out.nhoods != n.nhoods){
             warning("Output results DF missing nhood params - try re-running model with different formula")
         }
-        rownames(res) <- c(1:n.nhoods)
+        # keep the original nhood identifiers, as the GLM path does via the DGEList. Numbering from 1
+        # attaches results to the wrong nhoods if any were removed by subset.nhoods or min.mean
+        nh.names <- rownames(nhoodCounts(x))
+        if(is.null(nh.names)){
+            nh.names <- as.character(seq_len(nrow(nhoodCounts(x))))
+        }
+        rownames(res) <- nh.names[keep.nh]
     } else {
         # need to use legacy=TRUE to maintain original edgeR behaviour
         fit <- glmQLFit(dge, x.model, robust=robust, legacy=TRUE)
@@ -614,12 +630,13 @@ testNhoods <- function(x, design, design.df, kinship=NULL,
 
     res$Nhood <- as.numeric(rownames(res))
     message("Performing spatial FDR correction with ", fdr.weighting[1], " weighting")
-    mod.spatialfdr <- graphSpatialFDR(x.nhoods=nhoods(x),
+    # graphSpatialFDR computes one weight per nhood, so it needs the same nhoods as the p-values
+    mod.spatialfdr <- graphSpatialFDR(x.nhoods=nhoods(x)[, keep.nh, drop=FALSE],
                                       graph=graph(x),
                                       weighting=fdr.weighting,
                                       k=x@.k,
                                       pvalues=res[order(res$Nhood), ]$PValue,
-                                      indices=nhoodIndex(x),
+                                      indices=nhoodIndex(x)[keep.nh],
                                       distances=nhoodDistances(x),
                                       reduced.dimensions=reducedDim(x, reduced.dim))
     res$SpatialFDR[order(res$Nhood)] <- mod.spatialfdr

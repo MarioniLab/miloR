@@ -15,6 +15,8 @@
 #' @param K mat - sparse matrix that defines the known covariance patterns between
 #' individual observations. For example, a kinship matrix will then adjust for the
 #' known/estimated genetic relationships between observations.
+#' The columns of \emph{Z} for the last random effect must hold a factor L of K with
+#' LL^T = K (fitGLMM uses the Cholesky factor), so that this random effect has covariance sigma * K.
 #' @param muvec vec vector of estimated phenotype means
 #' @param offsets vec vector of model offsets
 #' @param curr_theta vec vector of initial parameter estimates
@@ -33,6 +35,10 @@
 #' @param maxit int maximum number of iterations if theta_conv is FALSE
 #' @param solver string which solver to use - either HE (Haseman-Elston regression) or Fisher scoring
 #' @param vardist string which variance form to use NB = negative binomial, P=Poisson [not yet implemented]/
+#' @param est_disp bool - estimate the NB size with the variance components (REML, or ML if REML is false),
+#' starting from curr_disp; if false the NB size is held at curr_disp
+#' @param disp_min double lower bound for the NB size when est_disp is true
+#' @param disp_max double upper bound for the NB size when est_disp is true
 #'
 #' @details Fit a NB-GLMM to the counts provided in \emph{y}. The model uses an iterative approach that
 #' switches between the joint fixed and random effect parameter inference, and the variance component
@@ -78,8 +84,8 @@
 #'
 #' @name fitGeneticPLGlmm
 #'
-fitGeneticPLGlmm <- function(Z, X, K, muvec, offsets, curr_beta, curr_theta, curr_u, curr_sigma, curr_G, y, u_indices, theta_conv, rlevels, curr_disp, REML, maxit, solver, vardist) {
-    .Call('_miloR_fitGeneticPLGlmm', PACKAGE = 'miloR', Z, X, K, muvec, offsets, curr_beta, curr_theta, curr_u, curr_sigma, curr_G, y, u_indices, theta_conv, rlevels, curr_disp, REML, maxit, solver, vardist)
+fitGeneticPLGlmm <- function(Z, X, K, muvec, offsets, curr_beta, curr_theta, curr_u, curr_sigma, curr_G, y, u_indices, theta_conv, rlevels, curr_disp, REML, maxit, solver, vardist, est_disp, disp_min, disp_max) {
+    .Call('_miloR_fitGeneticPLGlmm', PACKAGE = 'miloR', Z, X, K, muvec, offsets, curr_beta, curr_theta, curr_u, curr_sigma, curr_G, y, u_indices, theta_conv, rlevels, curr_disp, REML, maxit, solver, vardist, est_disp, disp_min, disp_max)
 }
 
 #' GLMM parameter estimation using pseudo-likelihood
@@ -110,6 +116,10 @@ fitGeneticPLGlmm <- function(Z, X, K, muvec, offsets, curr_beta, curr_theta, cur
 #' @param maxit int maximum number of iterations if theta_conv is FALSE
 #' @param solver string which solver to use - either HE (Haseman-Elston regression) or Fisher scoring
 #' @param vardist string which variance form to use NB = negative binomial, P=Poisson [not yet implemented.]
+#' @param est_disp bool - estimate the NB size with the variance components (REML, or ML if REML is false),
+#' starting from curr_disp; if false the NB size is held at curr_disp
+#' @param disp_min double lower bound for the NB size when est_disp is true
+#' @param disp_max double upper bound for the NB size when est_disp is true
 #'
 #' @details Fit a NB-GLMM to the counts provided in \emph{y}. The model uses an iterative approach that
 #' switches between the joint fixed and random effect parameter inference, and the variance component
@@ -153,7 +163,7 @@ fitGeneticPLGlmm <- function(Z, X, K, muvec, offsets, curr_beta, curr_theta, cur
 #' NULL
 #'
 #' @name fitPLGlmm
-fitPLGlmm <- function(Z, X, muvec, offsets, curr_beta, curr_theta, curr_u, curr_sigma, curr_G, y, u_indices, theta_conv, rlevels, curr_disp, REML, maxit, solver, vardist) {
-    .Call('_miloR_fitPLGlmm', PACKAGE = 'miloR', Z, X, muvec, offsets, curr_beta, curr_theta, curr_u, curr_sigma, curr_G, y, u_indices, theta_conv, rlevels, curr_disp, REML, maxit, solver, vardist)
+fitPLGlmm <- function(Z, X, muvec, offsets, curr_beta, curr_theta, curr_u, curr_sigma, curr_G, y, u_indices, theta_conv, rlevels, curr_disp, REML, maxit, solver, vardist, est_disp, disp_min, disp_max) {
+    .Call('_miloR_fitPLGlmm', PACKAGE = 'miloR', Z, X, muvec, offsets, curr_beta, curr_theta, curr_u, curr_sigma, curr_G, y, u_indices, theta_conv, rlevels, curr_disp, REML, maxit, solver, vardist, est_disp, disp_min, disp_max)
 }
 
