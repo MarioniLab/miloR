@@ -51,9 +51,11 @@ jobs:
 
       # BiocParallel 1.46.0 does not compile against BH 1.93.0-1 (its bundled
       # boost_patch_1_87/interprocess fails); pin BH until BiocParallel is updated.
+      # A url:: ref is used because pak treats BH@1.90.0-1 and BiocParallel's
+      # plain BH dependency as conflicting refs.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck, BH@1.90.0-1
+          extra-packages: any::rcmdcheck, url::https://cran.r-project.org/src/contrib/Archive/BH/BH_1.90.0-1.tar.gz
 
       - name: Check
         env:
