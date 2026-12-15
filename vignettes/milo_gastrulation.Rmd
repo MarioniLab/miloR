@@ -380,7 +380,7 @@ colnames(gr5_markers) <- c("logFC", "adj.P.Val")
 head(gr5_markers[order(gr5_markers$adj.P.Val), ])
 ```
 
-If you already know you are interested only in the markers for group 2, you might want to test just 8-VS-all using the `subset.groups` parameter:
+If you already know you are interested only in the markers for group 5, you might want to test just 5-VS-all using the `subset.groups` parameter:
 
 ```{r}
 nhood_markers <- findNhoodGroupMarkers(embryo_milo, da_results, subset.row = hvgs, 
@@ -407,7 +407,7 @@ or you might use `subset.nhoods` to exclude singleton neighbourhoods, or to subs
 
 ## Visualize detected markers
 
-Lets select marker genes for group 10 at FDR 1% and log-fold-Change > 1.
+Lets select marker genes for group 5 at FDR 1% and log-fold-Change > 0.
 
 ```{r, dev="jpeg"}
 ggplot(nhood_markers, aes(logFC_5, -log10(adj.P.Val_5 ))) + 
