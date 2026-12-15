@@ -49,9 +49,11 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y libbz2-dev libcurl4-openssl-dev liblzma-dev
 
+      # BiocParallel 1.46.0 does not compile against BH 1.93.0-1 (its bundled
+      # boost_patch_1_87/interprocess fails); pin BH until BiocParallel is updated.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck
+          extra-packages: any::rcmdcheck, BH@1.90.0-1
 
       - name: Check
         env:
