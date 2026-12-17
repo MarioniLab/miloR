@@ -142,3 +142,41 @@ test_that("calcNhoodDistance produces identical output", {
     expect_identical(lapply(nhood.dists, dim), lapply(return.obj, dim))
 })
 
+test_that("calcNhoodDistance matches .calc_distance for every neighbourhood", {
+    ref.dists <- lapply(seq_len(ncol(nhoods(sim1.mylo))), function(X){
+        as(.calc_distance(reducedDim(sim1.mylo, "PCA")[nhoods(sim1.mylo)[, X] > 0, seq_len(30), drop=FALSE]),
+           "dgCMatrix")
+    })
+    names(ref.dists) <- nhoodIndex(sim1.mylo)
+
+    for(rd in list("PCA", NULL)){
+        return.obj <- nhoodDistances(calcNhoodDistance(sim1.mylo, d=30, reduced.dim=rd))
+        expect_identical(names(return.obj), names(ref.dists))
+        expect_identical(lapply(return.obj, dimnames), lapply(ref.dists, dimnames))
+        expect_identical(lapply(return.obj, function(X) X@i), lapply(ref.dists, function(X) X@i))
+        expect_identical(lapply(return.obj, function(X) X@p), lapply(ref.dists, function(X) X@p))
+        # R's sum() may accumulate in extended precision, so allow rounding differences
+        expect_equal(lapply(return.obj, function(X) X@x), lapply(ref.dists, function(X) X@x),
+                     tolerance=1e-12)
+    }
+
+    # a matrix input gives the same matrices, without nhood names
+    mat.obj <- nhoodDistances(calcNhoodDistance(sim1.mylo, d=30,
+                                                reduced.dim=reducedDim(sim1.mylo, "PCA")))
+    expect_null(names(mat.obj))
+    expect_identical(unname(mat.obj), unname(nhoodDistances(calcNhoodDistance(sim1.mylo, d=30))))
+})
+
+test_that("calcNhoodDistance handles single-cell neighbourhoods and unnamed cells", {
+    in.x <- matrix(rnorm(40), ncol=4)
+    milo.small <- Milo(SingleCellExperiment(assays=list(logcounts=matrix(0, 2, 10)),
+                                            reducedDims=list(PCA=in.x)))
+    nhoods(milo.small) <- Matrix::sparseMatrix(i=c(1, 2, 3, 4, 5), j=c(1, 1, 1, 2, 3),
+                                              x=1, dims=c(10, 3))
+    nhoodIndex(milo.small) <- list(1, 4, 5)
+    return.obj <- nhoodDistances(calcNhoodDistance(milo.small, d=4))
+    expect_identical(unname(lapply(return.obj, dim)), list(c(3L, 3L), c(1L, 1L), c(1L, 1L)))
+    ref <- as(.calc_distance(in.x[1:3, , drop=FALSE]), "dgCMatrix")
+    expect_equal(return.obj[[1]], ref, tolerance=1e-12)
+    expect_identical(return.obj[[2]], as(.calc_distance(in.x[4, , drop=FALSE]), "dgCMatrix"))
+})

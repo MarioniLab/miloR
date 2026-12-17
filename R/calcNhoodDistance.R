@@ -65,27 +65,32 @@ calcNhoodDistance <- function(x, d, reduced.dim=NULL, use.assay="logcounts"){
         if(!any(names(reducedDims(x)) %in% reduced.dim)){
             stop(reduced.dim, " not found in the reducedDim slot")
         }
-        nhood.dists <- sapply(seq_len(ncol(nhoods(x))),
-                              function(X) .calc_distance(reducedDim(x, reduced.dim)[non.zero.nhoods[non.zero.nhoods[,'col']==X,'row'],
-                                                                                    seq_len(d),drop=FALSE]))
-        names(nhood.dists) <- nhoodIndex(x)
+        in.x <- reducedDim(x, reduced.dim)[, seq_len(d), drop=FALSE]
     } else if(is(reduced.dim, "matrix")){
-        nhood.dists <- sapply(seq_len(ncol(nhoods(x))),
-                              function(X) .calc_distance(reduced.dim[non.zero.nhoods[non.zero.nhoods[,'col']==X,'row'],
-                                                                     seq_len(d),drop=FALSE]))
+        in.x <- reduced.dim[, seq_len(d), drop=FALSE]
     } else if(is.null(reduced.dim)){
         if(any(names(reducedDims(x)) %in% c("PCA"))){
-            nhood.dists <- sapply(seq_len(ncol(nhoods(x))),
-                                  function(X) .calc_distance(reducedDim(x, "PCA")[non.zero.nhoods[non.zero.nhoods[,'col']==X,'row'],
-                                                                                  seq_len(d),drop=FALSE]))
-            names(nhood.dists) <- nhoodIndex(x)
-
+            in.x <- reducedDim(x, "PCA")[, seq_len(d), drop=FALSE]
         } else{
             stop("No reduced.dim slot specified")
         }
     }
 
-    nhoodDistances(x) <- nhood.dists
+    # all neighbourhoods in one compiled call; each element equals
+    # as(.calc_distance(in.x[nhood cells, , drop=FALSE]), "dgCMatrix")
+    in.x <- as.matrix(in.x)
+    storage.mode(in.x) <- "double"
+    storage.mode(non.zero.nhoods) <- "integer"
+    nhood.dists <- .nhood_distances_cpp(in.x, non.zero.nhoods, ncol(nhoods(x)),
+                                        rownames(in.x))
+    if(!is(reduced.dim, "matrix")){
+        names(nhood.dists) <- nhoodIndex(x)
+    }
+
+    # the values are already dgCMatrix, which the nhoodDistances<- method
+    # only stores after converting from another class, so set the slot
+    x@nhoodDistances <- nhood.dists
+    validObject(x)
 
     return(x)
 }

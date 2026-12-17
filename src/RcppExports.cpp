@@ -11,6 +11,20 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// nhood_distances_cpp
+List nhood_distances_cpp(NumericMatrix rd, IntegerMatrix non_zero, int n_nhoods, SEXP cell_names);
+RcppExport SEXP _miloR_nhood_distances_cpp(SEXP rdSEXP, SEXP non_zeroSEXP, SEXP n_nhoodsSEXP, SEXP cell_namesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type rd(rdSEXP);
+    Rcpp::traits::input_parameter< IntegerMatrix >::type non_zero(non_zeroSEXP);
+    Rcpp::traits::input_parameter< int >::type n_nhoods(n_nhoodsSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type cell_names(cell_namesSEXP);
+    rcpp_result_gen = Rcpp::wrap(nhood_distances_cpp(rd, non_zero, n_nhoods, cell_names));
+    return rcpp_result_gen;
+END_RCPP
+}
 // fitGeneticPLGlmm
 List fitGeneticPLGlmm(const arma::mat& Z, const arma::mat& X, const arma::mat& K, arma::vec muvec, arma::vec offsets, arma::vec curr_beta, arma::vec curr_theta, arma::vec curr_u, arma::vec curr_sigma, arma::mat curr_G, const arma::vec& y, List u_indices, double theta_conv, const List& rlevels, double curr_disp, const bool& REML, const int& maxit, std::string solver, std::string vardist, const bool& est_disp, const double& disp_min, const double& disp_max);
 RcppExport SEXP _miloR_fitGeneticPLGlmm(SEXP ZSEXP, SEXP XSEXP, SEXP KSEXP, SEXP muvecSEXP, SEXP offsetsSEXP, SEXP curr_betaSEXP, SEXP curr_thetaSEXP, SEXP curr_uSEXP, SEXP curr_sigmaSEXP, SEXP curr_GSEXP, SEXP ySEXP, SEXP u_indicesSEXP, SEXP theta_convSEXP, SEXP rlevelsSEXP, SEXP curr_dispSEXP, SEXP REMLSEXP, SEXP maxitSEXP, SEXP solverSEXP, SEXP vardistSEXP, SEXP est_dispSEXP, SEXP disp_minSEXP, SEXP disp_maxSEXP) {
@@ -76,6 +90,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"_miloR_nhood_distances_cpp", (DL_FUNC) &_miloR_nhood_distances_cpp, 4},
     {"_miloR_fitGeneticPLGlmm", (DL_FUNC) &_miloR_fitGeneticPLGlmm, 22},
     {"_miloR_fitPLGlmm", (DL_FUNC) &_miloR_fitPLGlmm, 21},
     {NULL, NULL, 0}

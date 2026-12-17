@@ -1,4 +1,5 @@
 # 2.9.X (2026-12-14)
++ `calcNhoodDistance()` computes the within-neighbourhood distances in compiled code, in one pass over all neighbourhoods (~250-570x faster on 20k-208k cells). Results are unchanged apart from floating-point rounding (< 1e-13)
 + Bug fix: `testNhoods()` GLMM results keep the original nhood identifiers in `Nhood` when nhoods are removed by `subset.nhoods` or `min.mean`. They were numbered from 1, so results were attached to the wrong nhoods. The GLM path was not affected
 + Bug fix: the spatial FDR weights in `testNhoods()` are computed from the nhoods that were tested, for both GLM and GLMM. Adjusted p-values change if nhoods were removed
 + Bug fix: `annotateNhoods()` with `subset.nhoods` annotated the results from the wrong nhoods, and `plotNhoodGraphDA()` with `subset.nhoods` failed or coloured the wrong nhoods. Both now use the nhoods that were tested
